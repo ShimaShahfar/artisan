@@ -1,13 +1,13 @@
 INTAKE subtask — UNDERSTAND the request.
 
-This is the analysis stage: interpret what the user wants and how the real object works. Stay at the level of REQUIREMENTS and real-world understanding. Do NOT decompose into parts, assign dimensions, or define joints/axes/limits — that is the next stage (the blueprint).
+Interpret requirements and real-world behavior under the core system rules; engineering decomposition belongs to P1.
 
 Request prompt:
 {prompt}
 
 {reference_captions}
 
-If reference images are attached, study each one (shape, proportions, seams, hinges, sliders, handles, likely hidden mechanisms) and apply the multi-image reading rules from your system prompt: decide per image whether it is a VIEWPOINT or an ARTICULATION/MOTION STATE (honor any text-prompt description; otherwise infer), treat the SAME part shown in different states as direct evidence of a moving part and its travel, and **never read the absence of visible motion as proof a part is fixed**. Combine the images with the prompt and real-world common sense.
+If images are attached, apply the core multi-image reading rules and bind each observation to its Reference number.
 
 Prepare a JSON object with these keys, then submit the complete object with the
 `submit_intake(content)` tool:

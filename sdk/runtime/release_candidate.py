@@ -24,8 +24,13 @@ class CandidateError(RuntimeError):
     pass
 
 
-class CandidateIdentityError(CandidateError):
+class CandidateExportError(CandidateError):
+    def __init__(self, details: dict[str, Any]) -> None:
+        self.details = details
+        super().__init__(json.dumps(details, sort_keys=True))
 
+
+class CandidateIdentityError(CandidateError):
     def __init__(self, details: dict[str, Any]) -> None:
         self.details = details
         super().__init__(json.dumps(details, sort_keys=True))
@@ -689,7 +694,24 @@ def stage_release_candidate(
         exports = dict(report.get("exports") or {}) if isinstance(report, dict) else {}
         missing = sorted(_required_export_keys(identity.formats) - set(exports))
         if missing:
-            raise CandidateError(f"candidate export missing required artifacts: {missing}")
+            diagnostic_path = candidate_dir.parent / "reports" / "candidate_export_error.json"
+            details = {
+                "kind": "candidate_export",
+                "stage": "export",
+                "missing": missing,
+                "message": f"candidate export missing required artifacts: {missing}",
+                "errors": report.get("errors", []) if isinstance(report, dict) else [],
+                "skipped": report.get("skipped", []) if isinstance(report, dict) else [],
+                "staging_path": str(stage),
+                "build_id": identity.build_id,
+                "diagnostic_path": str(diagnostic_path),
+            }
+            diagnostic_path.parent.mkdir(parents=True, exist_ok=True)
+            try:
+                diagnostic_path.write_text(json.dumps(details, indent=2), encoding="utf-8")
+            except OSError as exc:
+                details["diagnostic_write_error"] = str(exc)
+            raise CandidateExportError(details)
         from sdk.runtime.manip_manifest import derive_manifest, validate_manifest_against_urdf
 
         manipulation = derive_manifest(

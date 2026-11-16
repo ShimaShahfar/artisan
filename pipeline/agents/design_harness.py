@@ -177,7 +177,6 @@ def _normalize_joints(joints: list[dict[str, Any]]) -> list[dict[str, Any]]:
 
 
 class DesignBlueprintHarness:
-
     ROLE = "DesignAgent"
 
     @property
@@ -413,7 +412,7 @@ class DesignBlueprintHarness:
         if not ccheck.passed:
             return "BLUEPRINT REJECTED (couplings): " + "; ".join(ccheck.failures)
 
-        agcheck = access_gate_check(bp.get("parts") or [], joints)
+        agcheck = access_gate_check(bp.get("parts") or [], joints, couplings)
         if not agcheck.passed:
             return "BLUEPRINT REJECTED (access gates): " + "; ".join(agcheck.failures)
 

@@ -159,7 +159,9 @@ def _worker_entry(
         raise ValueError(f"unknown motion worker kind: {kind}")
     except StaleInputError as exc:
         _write_json_atomic(result_path, {"status": "stale_input", "detail": exc.details})
-    except BaseException as exc:  # noqa: BLE001 - worker boundary serializes all failures
+    except BaseException as exc:
+        from ..physics_export import CollisionRepresentationError
+
         _write_json_atomic(
             result_path,
             {
@@ -167,6 +169,11 @@ def _worker_entry(
                 "error_type": type(exc).__name__,
                 "detail": str(exc),
                 "traceback": traceback.format_exc(limit=20),
+                **(
+                    {"repairable_error": exc.details}
+                    if isinstance(exc, CollisionRepresentationError)
+                    else {}
+                ),
             },
         )
 
@@ -579,6 +586,7 @@ def _build_motion_evidence_unpublished(
         if resolution.status != "ok":
             details = {
                 "phase": "resolution",
+                "resolution_request_key": resolution_key,
                 **resolution.payload,
                 "deadline_s": budget,
                 "same_budget_retry_consumed": same_budget_retry_consumed,

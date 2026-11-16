@@ -41,30 +41,11 @@ def _representative_open_poses(
 
 
 def _blueprint_access_gate_map(blueprint: dict[str, Any]) -> dict[str, list[str]]:
-    joints = blueprint.get("joints") or []
-    joint_by_child = {
-        str(joint.get("child")): str(joint.get("name"))
-        for joint in joints
-        if isinstance(joint, dict) and joint.get("child") and joint.get("name")
-    }
-    gate_map: dict[str, list[str]] = {}
-    for part in blueprint.get("parts") or []:
-        if not isinstance(part, dict) or not isinstance(part.get("motion_gate"), dict):
-            continue
-        gated_joint = joint_by_child.get(str(part.get("name")))
-        if not gated_joint:
-            continue
-        gate_joints = [
-            joint_by_child[str(name)]
-            for name in part["motion_gate"].get("gates") or []
-            if str(name) in joint_by_child
-        ]
-        if gate_joints:
-            if gated_joint in gate_joints:
-                raise ValueError(
-                    f"target joint {gated_joint!r} cannot appear in its own gate combo"
-                )
-            gate_map[gated_joint] = gate_joints
+    from pipeline.gates import resolve_blueprint_access_gates
+
+    gate_map, unresolved, issues = resolve_blueprint_access_gates(blueprint)
+    if unresolved or issues:
+        raise ValueError("; ".join(value["detail"] for value in [*unresolved, *issues]))
     return gate_map
 
 
@@ -1755,52 +1736,20 @@ def read_gate_evidence(
 def _resolve_access_gate_map(
     blueprint: dict | None, model: object
 ) -> tuple[dict[str, list[str]], list[dict[str, str]]]:
-    from sdk._core.v0.self_collision import _moving_joints
+    from sdk._core.v0._access_gate import resolve_model_access_gates
 
-    parts = (blueprint or {}).get("parts") if isinstance(blueprint, dict) else None
-    gate_map: dict[str, list[str]] = {}
-    unresolved: list[dict[str, str]] = []
-    if not parts:
-        return gate_map, unresolved
-
-    joint_by_child: dict[str, str] = {}
-    for j in _moving_joints(model):
-        child = getattr(j, "child", None)
-        if isinstance(child, str):
-            joint_by_child[child] = j.name
-
-    for p in parts:
-        if not isinstance(p, dict):
-            continue
-        mg = p.get("motion_gate")
-        if not isinstance(mg, dict):
-            continue
-        gated_part = p.get("name")
-        gates = [g for g in (mg.get("gates") or []) if isinstance(g, str)]
-        if not isinstance(gated_part, str) or not gates:
-            continue
-        gated_joint = joint_by_child.get(gated_part)
-        if gated_joint is None:
-            unresolved.append(
-                {"part": gated_part, "role": "gated", "detail": "no movable joint in built model"}
-            )
-            continue
-        gate_joints: list[str] = []
-        for g in gates:
-            gj = joint_by_child.get(g)
-            if gj is None:
-                unresolved.append(
-                    {
-                        "part": g,
-                        "role": "gate",
-                        "detail": f"gate of '{gated_part}' has no movable joint in built model",
-                    }
-                )
-            else:
-                gate_joints.append(gj)
-        if gate_joints:
-            gate_map[gated_joint] = gate_joints
-    return gate_map, unresolved
+    gate_map, unresolved, issues = resolve_model_access_gates(blueprint, model)
+    if issues:
+        unresolved = [
+            *unresolved,
+            *[
+                {"part": issue["target_joint"], "role": "topology", "detail": issue["detail"]}
+                for issue in issues
+            ],
+        ]
+    if unresolved:
+        return {}, unresolved
+    return gate_map, []
 
 
 def build_motion_review_evidence(
@@ -1984,7 +1933,9 @@ def run_qa_tests(
             ctx = test_context_cls(model, asset_root=Path(model_path).resolve().parent)
             _apply_declared_allowances(ctx, Path(model_path))
             _warn_part_dimension_deviations(ctx, Path(model_path))
-            ns: dict[str, Any] = {}
+            from pipeline.inspection_namespace import inspection_namespace
+
+            ns = inspection_namespace(model, ctx, name="__qa_tests__", model_path=Path(model_path))
             try:
                 exec(compile(test_code, "<qa_tests>", "exec"), ns)  # noqa: S102 — sandboxed QA test
             except Exception as exc:  # noqa: BLE001

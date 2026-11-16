@@ -10,6 +10,7 @@ import signal
 import subprocess
 import threading
 import time
+import traceback
 import uuid
 from contextlib import contextmanager
 from pathlib import Path
@@ -219,6 +220,15 @@ def _resolve_focus(model: Any, focus: list[str]) -> dict[str, list[str]]:
     joint_names.discard(None)
     parts: list[str] = []
     joints: list[str] = []
+    visuals: list[str] = []
+    visual_names: dict[str, list[str]] = {}
+    qualified_visuals: list[str] = []
+    for part in getattr(model, "parts", []):
+        for index, visual in enumerate(getattr(part, "visuals", []) or []):
+            visual_name = str(getattr(visual, "name", None) or f"visual_{index}")
+            qualified = f"{part.name}::{visual_name}"
+            qualified_visuals.append(qualified)
+            visual_names.setdefault(visual_name, []).append(qualified)
     for token in focus:
         name = str(token)
         if name in part_names:
@@ -226,14 +236,37 @@ def _resolve_focus(model: Any, focus: list[str]) -> dict[str, list[str]]:
         elif name in joint_names:
             joints.append(name)
         else:
-            raise ValueError(
-                f"unknown focus target {name!r}; "
-                f"valid parts={sorted(part_names)}, joints={sorted(joint_names)}"
+            matches = (
+                [target for target in qualified_visuals if target == name]
+                if name in qualified_visuals
+                else visual_names.get(name, [])
             )
-    return {"parts": parts, "joints": joints}
+            if len(matches) == 1:
+                visuals.append(matches[0])
+            elif matches:
+                raise ValueError(
+                    f"ambiguous visual focus target {name!r}; "
+                    f"use a unique part::visual name from {sorted(matches)}"
+                )
+            else:
+                raise ValueError(
+                    f"unknown focus target {name!r}; "
+                    f"valid parts={sorted(part_names)}, joints={sorted(joint_names)}, "
+                    f"visuals={sorted(qualified_visuals)}"
+                )
+    result = {"parts": parts, "joints": joints}
+    if visuals:
+        result["visuals"] = visuals
+    return result
 
 
-def _focus_center_radius(model: Any, world_tf, part_bounds: dict, focus_spec: dict):
+def _focus_center_radius(
+    model: Any,
+    world_tf: dict[str, Any],
+    part_bounds: dict[str, Any],
+    focus_spec: dict[str, list[str]],
+    visual_bounds: dict[str, Any] | None = None,
+) -> tuple[Any, float] | None:
     import numpy as np
 
     from sdk._core.v0.geometry_qc import _mat4_vec3
@@ -250,6 +283,12 @@ def _focus_center_radius(model: Any, world_tf, part_bounds: dict, focus_spec: di
         b = part_bounds.get(pname)
         if b is None:
             continue
+        boxes.append(((b[0] + b[1]) / 2.0, (b[1] - b[0]) / 2.0 * _FOCUS_PART_PAD))
+
+    for target in focus_spec.get("visuals", []):
+        b = (visual_bounds or {}).get(target)
+        if b is None:
+            raise ValueError(f"focus visual {target!r} has no renderable geometry")
         boxes.append(((b[0] + b[1]) / 2.0, (b[1] - b[0]) / 2.0 * _FOCUS_PART_PAD))
 
     joints = {getattr(j, "name", None): j for j in getattr(model, "articulations", [])}
@@ -308,6 +347,8 @@ def _scene_for_pose(
     pose = _redirect_followers_to_drivers(model, pose)
     world_tf = compute_part_world_transforms(model, pose)
     part_bounds: dict[str, Any] = {}
+    visual_bounds: dict[str, Any] = {}
+    focused_visuals = set((focus_spec or {}).get("visuals", []))
     materials_by_name = {getattr(m, "name", ""): m for m in getattr(model, "materials", []) or []}
     scene = trimesh.Scene()
     skipped = 0
@@ -325,8 +366,13 @@ def _scene_for_pose(
             local = np.asarray(_origin_to_mat4(getattr(visual, "origin")), dtype=float)
             tm = tm.copy()
             tm.apply_transform(w @ local)
+
             b = getattr(tm, "bounds", None)
             if b is not None:
+                visual_name = str(getattr(visual, "name", None) or f"visual_{idx}")
+                target = f"{pname}::{visual_name}"
+                if target in focused_visuals:
+                    visual_bounds[target] = np.array(b, dtype=float)
                 prev = part_bounds.get(pname)
                 if prev is None:
                     part_bounds[pname] = np.array(b, dtype=float)
@@ -335,6 +381,7 @@ def _scene_for_pose(
                     prev[1] = np.maximum(prev[1], b[1])
             if segment:
                 col = _SEGMENT_PALETTE[part_index % len(_SEGMENT_PALETTE)]
+
                 seg_mat = trimesh.visual.material.PBRMaterial(
                     name=f"{pname}_seg_mat",
                     baseColorFactor=[col[0], col[1], col[2], 1.0],
@@ -359,7 +406,7 @@ def _scene_for_pose(
                     mat_specs[material_name] = renderer_spec
             scene.add_geometry(tm, node_name=f"{pname}.{idx}", geom_name=f"{pname}.{idx}")
     if focus_spec:
-        cr = _focus_center_radius(model, world_tf, part_bounds, focus_spec)
+        cr = _focus_center_radius(model, world_tf, part_bounds, focus_spec, visual_bounds)
         if cr is not None:
             center, radius = cr
             marker = trimesh.creation.icosphere(radius=float(radius), subdivisions=1)
@@ -717,7 +764,6 @@ def _pose_key_for_view(view: str) -> str:
 
 
 class _BlenderDaemon:
-
     def __init__(self, policy: RenderDevicePolicy | None = None) -> None:
         self.proc: subprocess.Popen | None = None
         self.device_policy = policy or RenderDevicePolicy.from_environment()
@@ -1348,6 +1394,7 @@ def export(
     out_dir.mkdir(parents=True, exist_ok=True)
     exports: dict[str, str] = {}
     skipped: list[str] = []
+    errors: list[dict[str, Any]] = []
 
     want_urdf = "urdf" in formats
     want_mjcf = "mjcf" in formats
@@ -1371,7 +1418,7 @@ def export(
             enriched = candidate.resolved_model
             asset_root = candidate.asset_root
             enrich_notes = candidate.warnings
-        except Exception as exc:  # noqa: BLE001 — enrichment must never break export
+        except Exception as exc:
             if collision_manifest is not None:
                 raise
             skipped.append(f"physics-enrich-failed:{type(exc).__name__}")
@@ -1387,7 +1434,7 @@ def export(
                 urdf_xml = compile_object_to_urdf_xml(
                     object_model, compiled_model=enriched, asset_root=asset_root
                 )
-            except Exception:  # noqa: BLE001 — fall back to the compiled URDF below
+            except Exception:
                 urdf_xml = None
         if not isinstance(urdf_xml, str):
             if collision_manifest is not None:
@@ -1411,7 +1458,7 @@ def export(
                     if meshes_rel:
                         urdf_xml = _rewrite_urdf_visuals(urdf_xml, meshes_rel)
                         exports["urdf_visual_meshes"] = str(len(meshes_rel))
-                except Exception:  # noqa: BLE001 — visual-mesh rewrite must not break export
+                except Exception:
                     pass
             (out_dir / "object.urdf").write_text(urdf_xml, encoding="utf-8")
             exports["urdf"] = str(out_dir / "object.urdf")
@@ -1435,9 +1482,9 @@ def export(
                     )
                     (out_dir / "object_scene.xml").write_text(scene_xml, encoding="utf-8")
                     exports["mjcf_scene"] = str(out_dir / "object_scene.xml")
-                except Exception as exc:  # noqa: BLE001 — scene is best-effort
+                except Exception as exc:
                     skipped.append(f"mjcf_scene:{type(exc).__name__}")
-            except Exception as exc:  # noqa: BLE001
+            except Exception as exc:
                 skipped.append(f"mjcf:{type(exc).__name__}")
         else:
             skipped.append("mjcf:no-model")
@@ -1459,7 +1506,7 @@ def export(
                     declared_overlap_pairs=declared_overlap_pairs,
                 )
                 exports["usd"] = str(usd_path)
-            except Exception as exc:  # noqa: BLE001
+            except Exception as exc:
                 skipped.append(f"usd:{type(exc).__name__}")
         else:
             skipped.append("usd:no-model")
@@ -1482,7 +1529,16 @@ def export(
                     want_obj=want_obj,
                 )
             )
-        except Exception as exc:  # noqa: BLE001 — preserve best-effort general export API
+        except Exception as exc:
+            errors.append(
+                {
+                    "stage": "closed_pose_artifacts",
+                    "error_type": type(exc).__name__,
+                    "message": str(exc),
+                    "traceback": traceback.format_exc(),
+                    "formats": [fmt for fmt in ("glb", "obj") if fmt in formats],
+                }
+            )
             for fmt in ("glb", "obj"):
                 if fmt in formats:
                     skipped.append(f"{fmt}:{type(exc).__name__}")
@@ -1495,6 +1551,7 @@ def export(
     return {
         "exports": exports,
         "skipped": skipped,
+        "errors": errors,
         "physics_notes": enrich_notes,
         "physics_candidate": candidate.summary() if candidate is not None else None,
         "coupling_notes": coupling_notes,

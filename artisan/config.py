@@ -23,6 +23,12 @@ _ENVIRONMENT_SETTINGS = {
     "render_device": "ARTISAN_RENDER_DEVICE",
     "cache_dir": "ARTISAN_CACHE_DIR",
 }
+for _role in ("design", "coding", "review"):
+    for _setting in ("provider", "model", "thinking"):
+        _ENVIRONMENT_SETTINGS[f"{_role}_{_setting}"] = (
+            f"ARTISAN_PIPELINE_{_setting.upper()}_{_role.upper()}"
+        )
+
 THREAD_ENVIRONMENT_VARIABLES = (
     "OMP_NUM_THREADS",
     "OPENBLAS_NUM_THREADS",
@@ -66,6 +72,7 @@ def initialize_config(
     from pipeline.llm.model_registry import (
         DEFAULT_COMPACTION_MODEL,
         DEFAULT_IMAGE_TOOL_MODEL,
+        DEFAULT_ROLE_MODELS,
         DEFAULT_TEXT_MODEL,
     )
 
@@ -79,7 +86,7 @@ def initialize_config(
     settings: dict[str, Any] = {
         "workspace": str(workspace),
         "credentials_file": str(credentials),
-        "model": DEFAULT_TEXT_MODEL,
+        **{f"{role}_model": model for role, model in DEFAULT_ROLE_MODELS.items()},
         "thinking": "high",
         "max_cost_usd": default_cost_limit(DEFAULT_TEXT_MODEL),
         "compaction_model": DEFAULT_COMPACTION_MODEL,
@@ -141,14 +148,42 @@ def load_config(path: Path | None) -> dict[str, Any]:
 
 
 def apply_runtime_config(config: dict[str, Any], overrides: dict[str, Any]) -> None:
+    selectors = {"provider", "model", "thinking"}
+    role_keys = {f"{role}_{key}" for role in ("design", "coding", "review") for key in selectors}
     for key, env_name in _ENVIRONMENT_SETTINGS.items():
-        if key in config and config[key] is not None:
+        if key in selectors or key in role_keys:
+            continue
+        if config.get(key) is not None:
             os.environ.setdefault(env_name, str(config[key]))
         if overrides.get(key) is not None:
             os.environ[env_name] = str(overrides[key])
-            if key in {"provider", "model", "thinking"}:
-                for role in ("DESIGN", "CODING", "REVIEW"):
-                    os.environ.pop(f"{env_name}_{role}", None)
+    for key in selectors:
+        env_name = _ENVIRONMENT_SETTINGS[key]
+        global_env = os.environ.get(env_name) or None
+        for role in ("design", "coding", "review"):
+            role_key = f"{role}_{key}"
+            role_env_name = _ENVIRONMENT_SETTINGS[role_key]
+            candidates = (
+                overrides.get(role_key),
+                overrides.get(key),
+                os.environ.get(role_env_name) or None,
+                global_env,
+                config.get(role_key),
+                config.get(key),
+            )
+            value = next((value for value in candidates if value is not None), None)
+            if value is not None:
+                os.environ[role_env_name] = str(value)
+        value = next(
+            (
+                value
+                for value in (overrides.get(key), global_env, config.get(key))
+                if value is not None
+            ),
+            None,
+        )
+        if value is not None:
+            os.environ[env_name] = str(value)
     if "cpu_threads" in config:
         for name in THREAD_ENVIRONMENT_VARIABLES:
             os.environ.setdefault(name, str(config["cpu_threads"]))

@@ -4,6 +4,7 @@ import os
 
 from artisan.values import PROVIDER_VALUES, ThinkingLevel, normalize_thinking_level
 from pipeline.llm.factory import ProviderConfig, default_model_id, normalize_provider_name
+from pipeline.llm.model_registry import default_model_for_role
 
 VALID = PROVIDER_VALUES
 DEFAULT_PROVIDER = "openai"
@@ -15,9 +16,7 @@ def pipeline_provider(role: str | None = None, *, strict: bool = True) -> str:
         if role
         else ""
     )
-    value = (
-        value or (os.environ.get("ARTISAN_PIPELINE_PROVIDER") or "").strip() or DEFAULT_PROVIDER
-    )
+    value = value or (os.environ.get("ARTISAN_PIPELINE_PROVIDER") or "").strip() or DEFAULT_PROVIDER
     try:
         return normalize_provider_name(value)
     except ValueError:
@@ -26,12 +25,14 @@ def pipeline_provider(role: str | None = None, *, strict: bool = True) -> str:
         return DEFAULT_PROVIDER
 
 
-def pipeline_model(role: str | None = None) -> str | None:
+def pipeline_model(role: str | None = None) -> str:
     if role:
         configured = (os.environ.get(f"ARTISAN_PIPELINE_MODEL_{role.upper()}") or "").strip()
         if configured:
             return configured
-    return (os.environ.get("ARTISAN_PIPELINE_MODEL") or "").strip() or None
+    return (os.environ.get("ARTISAN_PIPELINE_MODEL") or "").strip() or default_model_for_role(
+        pipeline_provider(role), role
+    )
 
 
 def resolve_pipeline_model(provider: str, model_id: str | None) -> str:
@@ -52,8 +53,13 @@ def pipeline_thinking(role: str | None = None) -> str:
     if raw in ("mid", "medium"):
         raw = ThinkingLevel.MED.value
     if raw in {"xhigh", "max"}:
-        if pipeline_provider(role) != "openai" or effective_pipeline_model(role) != "gpt-6-astra":
-            raise ValueError(f"Thinking level {raw} requires the OpenAI gpt-6-astra model")
+        if pipeline_provider(role) != "openai" or effective_pipeline_model(role) not in {
+            "gpt-6-astra",
+            "gpt-6.1-sol",
+            "gpt-6.1-terra",
+            "gpt-6-luna",
+        }:
+            raise ValueError(f"Thinking level {raw} requires a supported OpenAI GPT-6 model")
         return raw
     return normalize_thinking_level(raw, default=ThinkingLevel.HIGH).value
 

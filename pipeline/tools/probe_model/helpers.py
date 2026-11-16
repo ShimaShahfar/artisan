@@ -85,9 +85,14 @@ def _pose_value_cache_key(value: object) -> object:
 
 
 class ProbeSession:
-    def __init__(self, object_model: object, ctx: object) -> None:
+    def __init__(
+        self, object_model: object, ctx: object, *, workspace_root: Path | None = None
+    ) -> None:
         self.object_model = object_model
         self.ctx = ctx
+        self._workspace_root = Path(
+            workspace_root or getattr(ctx, "asset_root", None) or Path.cwd()
+        ).resolve()
         self._projection_interval_cache_pose_key: tuple[tuple[str, object], ...] | None = None
         self._projection_interval_cache: dict[tuple[int, str], tuple[float, float]] = {}
         self._projection_interval_cache_elements: dict[int, object] = {}
@@ -133,6 +138,8 @@ class ProbeSession:
                 "joints",
                 "visuals",
                 "name",
+                "workspace_path",
+                "mesh_path",
             ],
             "measurement": [
                 "aabb",
@@ -177,11 +184,26 @@ class ProbeSession:
             raise ProbeLookupError(f"Unknown articulation: {name!r}")
         return joint
 
-    def visual(self, part_name: str, visual_name: str) -> object:
-        visual = self._visual_by_part_and_name.get((str(part_name), str(visual_name)))
+    def visual(self, part_or_name: object, visual_name: str) -> object:
+        part = self._resolve_part(part_or_name)
+        part_name = self.name(part)
+        visual = self._visual_by_part_and_name.get((part_name, str(visual_name)))
         if visual is None:
             raise ProbeLookupError(f"Unknown visual: part={part_name!r} visual={visual_name!r}")
         return visual
+
+    def workspace_path(self, relative: str | Path = ".") -> Path:
+        path = (self._workspace_root / relative).resolve()
+        if not path.is_relative_to(self._workspace_root):
+            raise ProbeLookupError("workspace_path must stay within the model workspace")
+        return path
+
+    def mesh_path(self, mesh_or_filename: object) -> Path:
+        geometry = getattr(mesh_or_filename, "geometry", mesh_or_filename)
+        filename = getattr(geometry, "filename", geometry)
+        if not isinstance(filename, (str, Path)):
+            raise ProbeLookupError("mesh_path expects a mesh visual, Mesh, or filename")
+        return resolve_mesh_path(filename, assets=getattr(self.ctx, "asset_root", None))
 
     def parts(self) -> list[object]:
         return list(self._parts)
@@ -964,6 +986,8 @@ class ProbeSession:
             "find_floating_parts": self.find_floating_parts,
             "geometry_connectivity_report": self.geometry_connectivity_report,
             "catalog": self.catalog,
+            "workspace_path": self.workspace_path,
+            "mesh_path": self.mesh_path,
         }
 
     def _resolve_part(self, value: object) -> object:

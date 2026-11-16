@@ -2,9 +2,11 @@
 workspace = "./workspace"
 # credentials_file = "./credentials.env"
 provider = "openai"
-model = "gpt-6-astra"
+design_model = "gpt-6-astra"
+coding_model = "gpt-6.1-sol"
+review_model = "gpt-6.1-sol"
 thinking = "high"
-compaction_model = "gpt-5.6-sol"
+compaction_model = "gpt-6.1-sol"
 compaction_trigger_tokens = 110000
 max_cost_usd = 15.0
 # image_model = "gpt-5.5"

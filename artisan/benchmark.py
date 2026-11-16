@@ -5,7 +5,7 @@ import re
 from pathlib import Path
 
 from artisan.config import apply_runtime_config, load_config
-from pipeline.llm.model_registry import DEFAULT_TEXT_MODEL
+from pipeline.providers import effective_pipeline_model
 
 
 def dataset_cases(data_root: Path, dataset: str) -> list[str]:
@@ -35,9 +35,7 @@ def results_directory(
         path = Path(configured).expanduser() if configured else project / ".artisan/config.toml"
         config = load_config(path) if configured or path.is_file() else {}
         apply_runtime_config(config, {})
-        model = os.environ.get("ARTISAN_PIPELINE_MODEL_CODING") or os.environ.get(
-            "ARTISAN_PIPELINE_MODEL", DEFAULT_TEXT_MODEL
-        )
+        model = effective_pipeline_model("coding")
         method = default_method(model)
     if (
         method in {"", ".", ".."}

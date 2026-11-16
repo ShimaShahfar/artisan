@@ -66,6 +66,18 @@ def _parser() -> argparse.ArgumentParser:
             sub.add_argument(
                 "--thinking", choices=("low", "med", "medium", "high", "xhigh", "max"), default=None
             )
+            for role in ("design", "coding", "review"):
+                sub.add_argument(f"--{role}-model", default=None)
+                sub.add_argument(
+                    f"--{role}-provider",
+                    choices=("openai", "anthropic", "openrouter", "gemini", "google"),
+                    default=None,
+                )
+                sub.add_argument(
+                    f"--{role}-thinking",
+                    choices=("low", "med", "medium", "high", "xhigh", "max"),
+                    default=None,
+                )
         if command in {"run", "resume"}:
             sub.add_argument("--max-cost-usd", type=float, default=None)
         if command == "run":
@@ -211,7 +223,10 @@ def main(argv: list[str] | None = None) -> int:
             args.max_cost_usd
             if args.max_cost_usd is not None
             else os.environ.get("ARTISAN_MAX_COST_USD")
-            or config.get("max_cost_usd", default_cost_limit(report["text_models"]["coding"]))
+            or config.get(
+                "max_cost_usd",
+                max(default_cost_limit(model) for model in report["text_models"].values()),
+            )
         )
         if not 0 < cost < float("inf"):
             raise ValueError("--max-cost-usd must be a positive finite number")

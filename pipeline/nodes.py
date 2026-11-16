@@ -467,7 +467,7 @@ def build_nodes(bundle: NodeBundle) -> dict[Phase, object]:
             )
         g = joint_reference_frame_check(norm)
         cg = joint_coupling_check(joints, bp.get("couplings") or [])
-        ag = access_gate_check(bp.get("parts") or [], joints)
+        ag = access_gate_check(bp.get("parts") or [], joints, bp.get("couplings") or [])
         mt = manipulation_tasks_check(bp)
         if support_error is not None:
             status, reason = "redo", support_error

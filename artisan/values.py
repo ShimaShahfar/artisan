@@ -14,6 +14,8 @@ class ThinkingLevel(StrEnum):
     LOW = "low"
     MED = "med"
     HIGH = "high"
+    XHIGH = "xhigh"
+    MAX = "max"
 
 
 PROVIDER_VALUES = tuple(provider.value for provider in ProviderName)

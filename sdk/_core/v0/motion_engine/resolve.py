@@ -36,7 +36,7 @@ from .frozen_build import read_frozen_build, write_frozen_build
 RESOLVED_MANIFEST_SCHEMA_VERSION = "resolved-collision-manifest-v3"
 EXACT_LEGALITY_SCHEMA_VERSION = "exact-legality-v1"
 SDK_COLLISION_API_VERSION = "sdk-collision-api-v1"
-RESOLUTION_POLICY_VERSION = "collision-resolution-v5"
+RESOLUTION_POLICY_VERSION = "collision-resolution-v6"
 DEFAULT_CONNECTIVITY_TOLERANCE = 1e-6
 
 
@@ -354,7 +354,6 @@ def resolution_request_key(
 
 
 class StaleInputError(ValueError):
-
     def __init__(self, details: dict[str, object]) -> None:
         self.details = details
         super().__init__(json.dumps(details, sort_keys=True))

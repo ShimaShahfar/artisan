@@ -1,4 +1,3 @@
-
 from __future__ import annotations
 
 import asyncio
@@ -40,7 +39,6 @@ logger = logging.getLogger(__name__)
 
 @dataclass(frozen=True)
 class _CompactionResult:
-
     items: list[dict[str, Any]]
     usage: Optional[dict[str, int]]
     model_id: str
@@ -60,7 +58,6 @@ USAGE_UNAVAILABLE_AFTER_CHECKPOINT_RESTORE = "unavailable_after_checkpoint_resto
 
 
 class OpenAILLM:
-
     supports_native_cost_compaction = True
 
     def __init__(
@@ -175,7 +172,6 @@ class OpenAILLM:
         messages: list[dict],
         tools: list[dict],
     ) -> dict[str, Any]:
-
         converted_tools = self._convert_tools(tools)
 
         self.reset_canonical_state(usage_validity=USAGE_NEVER_OBSERVED)
@@ -1047,7 +1043,6 @@ class OpenAILLM:
         return None
 
     def _append_new_inputs(self, messages: list[dict]) -> list[dict[str, Any]]:
-
         new_items: list[dict[str, Any]] = []
         start = 0 if not self._input_items else self._last_message_count
         had_prior_input_items = bool(self._input_items)
@@ -1192,7 +1187,15 @@ def _hard_pressure_threshold_for_model(model_id: str) -> int | None:
     override = _env_int_or_none("OPENAI_HARD_PRESSURE_THRESHOLD_TOKENS")
     if override is not None:
         return override
-    if model_id in {"gpt-5.5", "gpt-5.5-2026-04-23", "gpt-5.6-sol", "gpt-6-astra"}:
+    if model_id in {
+        "gpt-5.5",
+        "gpt-5.5-2026-04-23",
+        "gpt-5.6-sol",
+        "gpt-6-astra",
+        "gpt-6.1-sol",
+        "gpt-6.1-terra",
+        "gpt-6-luna",
+    }:
         return DEFAULT_OPENAI_HARD_PRESSURE_TOKENS
     return None
 
@@ -1222,7 +1225,15 @@ def _context_window_tokens_for_model(model_id: str) -> int | None:
     override = _env_int_or_none("OPENAI_CONTEXT_WINDOW_TOKENS")
     if override is not None:
         return override
-    if model_id in {"gpt-5.5", "gpt-5.5-2026-04-23", "gpt-5.6-sol", "gpt-6-astra"}:
+    if model_id in {
+        "gpt-5.5",
+        "gpt-5.5-2026-04-23",
+        "gpt-5.6-sol",
+        "gpt-6-astra",
+        "gpt-6.1-sol",
+        "gpt-6.1-terra",
+        "gpt-6-luna",
+    }:
         return DEFAULT_OPENAI_CONTEXT_TOKENS
     return None
 
@@ -1285,13 +1296,13 @@ def _user_item_fingerprints(items: list[dict[str, Any]]) -> list[str]:
 
 
 def _effort_from_thinking_level(thinking_level: str, model_id: str | None = None) -> str:
-    if model_id == "gpt-6-astra":
+    if model_id in {"gpt-6-astra", "gpt-6.1-sol", "gpt-6.1-terra", "gpt-6-luna"}:
         effort = str(thinking_level).strip().lower()
         effort = {"med": "medium", "mid": "medium", "none": "low", "minimal": "low"}.get(
             effort, effort
         )
         if effort not in {"low", "medium", "high", "xhigh", "max"}:
-            raise ProviderConfigurationError(f"Unsupported GPT-6 Astra reasoning effort: {effort}")
+            raise ProviderConfigurationError(f"Unsupported {model_id} reasoning effort: {effort}")
         return effort
     return provider_reasoning_level(thinking_level, default=ThinkingLevel.MED)
 

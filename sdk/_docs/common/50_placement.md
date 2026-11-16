@@ -6,10 +6,11 @@ Use relational placement when a pose should follow another element's face,
 edge, surface, axis, or span. The API evaluates deterministic geometry at model
 build time and returns an absolute pose; it is not a runtime constraint solver.
 
-Prefer a relation that expresses the real design intent. A hand-written
-`Origin(...)` remains first-class when the intended coordinate is explicit or no
-unique feature exists. Do not replace a clear design number with an ambiguous
-query.
+In Pipeline authoring, use a hand-written `Origin(...)` for an independent
+fabrication/styling coordinate. A pose that depends on another element requires a
+bound relation, including when both visuals belong to one part. If a strict query
+has no unique feature, use `explicit_anchor(...)` with its known design frame and
+bind the relation; do not replace the dependency with a freehand placement guess.
 
 The most common case is **two visuals inside one part** — a display seated on a
 fascia, a button proud of a panel, a grip flush with a roof. That is not a
@@ -75,16 +76,8 @@ model.bind_placement(PlacementTarget.joint(model.get_joint("drawer_slide")), res
 
 Visual binding requires the result subject to be that Visual. Joint binding
 accepts the joint or its child Part as the result subject and requires the
-parent-link-local frame. A Visual may have `visual_uid is None` immediately after
-standalone construction or `Part.visual()`; the next model-owned validation,
-binding, or collision compile assigns a monotonic write-once UID. Binding retains
-evidence records for the final pose and every chained solve step. Rebinding marks
-the earlier record superseded; active element and ancestor-joint records can then
-be retained as compile-time overlap evidence. The default compile text does not
-expand those records or print Stable Visual UIDs. It may show one neutral
-`placement_evidence` line only for one exact direct Visual-to-Visual match; complete
-UID, bind, provenance, and orientation facts remain in
-`reports/compile_findings.json`.
+parent-link-local frame. Stable visual identity and complete bind/provenance records are described in
+`55_placement_reference.md`; complete evidence remains in `reports/compile_findings.json`.
 
 ## Analytic Anchors
 
@@ -103,20 +96,6 @@ corner = anchor(block, AnchorSelector.corner("+x", "-y", "+z"), frame=part_frame
   shape actually owns. Unsupported or underdetermined features fail locally.
 - A Part selector is an explicit bounds selector over the union of its elements;
   use a Visual when the relation belongs to one exact element.
-
-Anchor source kinds preserve that distinction. Primitive/Visual selectors are
-`analytic_face/edge/corner`; Part selectors are
-`part_bounds_face/edge/corner`; CadQuery, verified surface, Mesh feature,
-semantic, bounds, explicit, and internal mount producers carry their corresponding
-typed source. A plane-like Anchor is not automatically an analytic face.
-Geometry eligibility uses `source_kind`; stable identity matching uses
-`owner_kind` plus the complete canonical `owner_ref`. These fields are orthogonal.
-
-When both sides of `attach` come from analytic or CadQuery faces and their resolved
-mating normals have dot product greater than `0.999`, the provenance step records
-both normals, the dot, commanded `axis_map`, and resolved relative basis/RPY. This
-is measurement evidence only. Antiparallel faces, Part bounds, surfaces, Mesh
-patches, semantic/bounds/explicit anchors, and internal planes do not emit it.
 
 ### Seating One Visual Against Another In The Same Part
 
@@ -148,7 +127,7 @@ fascia = part.visual(
 # The dependent carries no coordinate at all — the relation supplies it.
 display = part.visual(Box((0.14, 0.006, 0.05)), name="display_backing")
 
-# ONE frame for both Anchors: the PART that owns them. See "Frame Identity" below.
+# ONE frame for both Anchors: the PART that owns them. See the explanation below.
 frame = FrameRef.part_local(part)
 seat = attach(
     anchor(display, AnchorSelector.face("-y"), frame=frame),
@@ -183,84 +162,13 @@ which turns the subject 180 degrees and seats it *inside* the host (here
 `y=0.126` instead of `0.132`). Two mating faces are back-to-back, so map the
 subject's `+z` to the target's `-z`.
 
-### Building The Host And Seating The Subject In One Pass
+### Fabricate, Then Assemble
 
-The recipe above reads as if the host were already there. Your real task builds
-both in one file: the host is fabricated a few lines earlier, so at seating time
-its numbers are still on screen and the dependent coordinate is one addition
-away. That addition is the relation. Author it as one.
-
-```python
-from sdk import (
-    AnchorSelector,
-    ArticulatedObject,
-    Box,
-    FrameRef,
-    Origin,
-    PlacementTarget,
-    anchor,
-    attach,
-)
-
-model = ArticulatedObject(name="incubator")
-
-# --- Pass 1: FABRICATE. The host's own geometry, in the part's own frame. ---
-body = model.part("body", est_mass_kg=9.0)
-body.visual(Box((0.62, 0.42, 0.26)), name="shell")
-deck = body.visual(
-    Box((0.58, 0.38, 0.014)),
-    origin=Origin(xyz=(0.0, 0.0, 0.083)),  # the deck's own place inside the body
-    name="deck",
-)
-
-# --- Pass 2: ASSEMBLE. Every dependent pose is a query against what Pass 1 built. ---
-frame = FrameRef.part_local(body)  # the owning PART, on BOTH anchors
-
-cover = body.visual(Box((0.10, 0.07, 0.008)), name="port_cover")
-seat = attach(
-    anchor(cover, AnchorSelector.face("-z"), frame=frame),
-    anchor(deck, AnchorSelector.face("+z"), frame=frame),
-    axis_map={"+z": "-z", "+x": "+x"},
-    uv_offset=(0.17, 0.0),  # along the deck's own +x, measured from its face center
-    clearance=0.001,  # a real gasket line, not a fudge
-)
-model.bind_placement(PlacementTarget.visual(cover), seat)
-
-seated_origin = cover.origin  # Origin(xyz=(0.17, 0.0, 0.095))
-```
-
-`0.095` is `0.083 + 0.007 + 0.001 + 0.004`: the deck's height, half its
-thickness, the gasket line, half the cover. Every term was typed on a line
-above, which is exactly what makes the sum a relation rather than a design
-decision. Written as a literal it decouples: change the deck to 0.018 thick and
-the cover sinks into it, silently, with no compile error to catch it.
-
-So fabricate first, assemble second:
-
-- **Pass 1 — fabricate.** Each part's own geometry in its own frame. An
-  `Origin(...)` for a part's internal offset — the deck inside the body — is
-  correct here and stays.
-- **Pass 2 — assemble.** Every pose that follows another element is an Anchor
-  query against the geometry Pass 1 built, including two visuals in one part.
-
-Both passes live in the same script; the split is derivation order, not file
-count. The frame rule from the previous section still governs:
-`frame=FrameRef.part_local(body)` — the owning Part — on BOTH anchors.
-
-### Edge-To-Edge Attach
-
-This incubator support follows both deck depth and deck height. No coordinate is
-retuned when the deck changes:
-
-```python
-frame = FrameRef.part_local(body)
-result = attach(
-    anchor(support, AnchorSelector.edge("+y", "-z"), frame=frame),
-    anchor(deck, AnchorSelector.edge("+y", "+z"), frame=frame),
-    axis_map={"+x": "+x", "+y": "-y"},
-)
-model.bind_placement(PlacementTarget.visual(support), result)
-```
+Pass 1 writes each part's own geometry and internal offsets. Pass 2 derives every
+host-dependent pose from that geometry, including two visuals in the same part.
+Both passes may live in one script; the split is dependency order, not tool calls.
+For a complete build-then-seat recipe and edge-to-edge attachment, read
+`55_placement_reference.md`.
 
 `axis_map` maps signed subject-Anchor axes to signed target-Anchor axes. Two
 non-collinear mappings determine full rotation. One mapping aligns only that axis
@@ -277,49 +185,11 @@ Offsets have separate meanings:
 
 ## Span And Composition
 
-`gap(...)` is a query and writes no pose. `center_between(...)` writes one
-translation line. The Dolly connector derives both length and center:
-
-```python
-frame = FrameRef.part_local(undercarriage)
-start = anchor(central_riser, AnchorSelector.face("+y", uv=(0.5, 0.3125)), frame=frame)
-end = anchor(support_bridge, AnchorSelector.face("-y"), frame=frame)
-
-neck = undercarriage.visual(
-    Box((0.080, gap(start, end), 0.025)),
-    # center_between writes ONLY the y line, so the seed must supply x and z.
-    # Seed them from the host feature the connector starts at, not a magic triple.
-    origin=Origin(xyz=start.pose.position),
-    name="central_rail_neck",
-)
-result = center_between(neck, start, end, axis=(0.0, 1.0, 0.0), frame=frame)
-model.bind_placement(PlacementTarget.visual(neck), result)
-```
-
-Chain orthogonal operations explicitly:
-
-```python
-r1 = snap(
-    drawer,
-    against=[back_panel],
-    direction=(0.0, -1.0, 0.0),
-    gap=0.001,
-    frame=joint_frame,
-)
-r2 = center_between(
-    drawer,
-    left_inner,
-    right_inner,
-    axis=(1.0, 0.0, 0.0),
-    frame=joint_frame,
-    from_placement=r1,
-)
-```
-
-`snap(...)` searches only the explicit `against=` set and moves on one normalized
-line. Equal nearest targets raise `ambiguity`. If `max_travel` is insufficient,
-the error reports `blocked_by`, achieved travel, and deficit. It does not inspect
-the rest of a partially built model.
+`gap(...)` only measures and takes no `clearance=`; derive fitted length as
+`gap(start, end) - 2 * end_clearance`. `center_between(...)` writes one translation
+line, preserving the seed's orthogonal coordinates and rotation. Chain operations
+with `from_placement=`. `snap(...)` searches only its explicit `against=` set;
+ambiguity and insufficient travel fail locally. Full recipes: `55_placement_reference.md`.
 
 ## Derived Dimensions
 
@@ -338,128 +208,24 @@ Use shared constants when both dimensions are authored together. Use `anchor(...
 and `gap(...)` when the determinant is as-built geometry. `probe_model` verifies
 the determinant; its printed value is not a new literal source.
 
-## Shared Generator Specs
+## Other Anchor Sources And Compatibility
 
-Frozen shared specs use immutable constructors, not model binding. One returned
-`HingePin` still drives both hinge halves and the joint:
+Read `55_placement_reference.md` before using `surface_anchor(...)`,
+`bounds_anchor(...)`, `mesh_feature_anchor(...)`, `semantic_anchor(...)`, or
+`cadquery_anchor(...)`. Bounds are layout measurements, not verified contact faces.
+Strict feature queries can return `no-feature` or `ambiguity`; use a verified
+surface or `explicit_anchor(...)` fallback instead of inventing triangle features.
+For a dependent pose, use `explicit_anchor(...)` with a known design frame when
+the strict query fails; a hand-written `Origin(...)` stays valid for independent
+fabrication offsets. See the reference for explicit point/plane/axis kinds.
+A point Anchor preserves orientation when attached without `axis_map`; it cannot
+take an `axis_map` (use plane or axis for orientation). `kind="frame"` is unsupported.
+New same-task Blender meshes may declare semantic Anchors in their producing script;
+external or legacy meshes cannot invent them.
 
-```python
-mount = anchor(cleat, AnchorSelector.face("+y"), frame=part_frame).offset(
-    translate=(0.003, 0.007, 0.0)
-)
-pin = HingePin.from_anchor(
-    mount,
-    axis=mount.pose.axis("-x"),
-    length=0.05,
-    knuckle_count=5,
-    pin_diameter=0.006,
-    knuckle_diameter=0.010,
-    clearance=3e-4,
-)
-pin_axis = semantic_anchor(pin, "pin_axis")
-```
-
-`HingePin.from_edge(edge_anchor, ...)` is a convenience over the same kernel and
-accepts only an axis Anchor. `semantic_anchor(rail, "runner_axis")` exposes a
-`SlideRail` axis through the same `Anchor` type.
-
-## Mesh Source Rules
-
-Anchor consumers are source-independent, but feature extraction is not.
-
-### Verified Surface
-
-```python
-mount = surface_anchor(mesh_visual, direction=(0.0, 0.0, 1.0), frame=part_frame)
-```
-
-`surface_anchor(...)` queries in source-local coordinates and transforms the
-completed frame afterward. `point_hint` and `direction` are mutually exclusive.
-This route works for unannotated Meshes when the requested surface point is
-unique.
-
-### Bounds Are Not Contact Features
-
-```python
-diagnostic_corner = bounds_anchor(mesh, AnchorSelector.corner("+x", "+y", "+z"))
-```
-
-`bounds_anchor(...)` explicitly returns a synthetic AABB feature. It is useful for
-measurement/layout, but a rounded or hollow Mesh's bounds face/edge/corner may be
-far from real material. Do not silently use it as a mount contact.
-
-### Strict Geometric Features
-
-```python
-patch = mesh_feature_anchor(mesh, "planar_patch", direction=(0.0, 0.0, 1.0))
-edge = mesh_feature_anchor(mesh, "feature_edge", point_hint=(0.2, 0.1, 0.0))
-corner = mesh_feature_anchor(mesh, "feature_corner", point_hint=(0.2, 0.1, 0.3))
-```
-
-These selectors use planar facets or sharp-feature topology, not raw triangle
-indices. Rounded meshes normally return `no-feature`; multiple equally valid
-features return `ambiguity`; a planar patch whose centroid lies in a hole is
-rejected. On either failure, use a verified surface point or explicit fallback.
-
-### Controlled Blender Semantic Anchors
-
-A Mesh authored by the current task through `run_blender` may declare stable
-semantic frames in the same script. After modifiers and decimation, the driver
-validates and stages the sidecar. Resolve it with:
-
-```python
-mount = semantic_anchor(mesh_visual, "mount_face", frame=part_frame)
-axis = semantic_anchor(mesh_visual, "pin_axis", frame=part_frame)
-```
-
-An external or legacy OBJ without that controlled sidecar cannot invent semantic
-names from triangle indices.
-
-### Explicit Fallback
-
-```python
-mount = explicit_anchor(
-    mesh_visual,
-    RigidFrame(position=(0.12, -0.03, 0.08)),
-    frame=part_frame,
-    kind="point",
-)
-```
-
-Use `explicit_anchor(...)` or a hand-written `Origin(...)` when design intent is
-known but automatic feature selection is `no-feature` or `ambiguity`.
-
-## CadQuery BRep Anchors
-
-CadQuery source models retain exact topology before tessellation:
-
-```python
-mount = cadquery_anchor(
-    cq_model,
-    AnchorSelector.face("+z", uv=(0.5, 0.5)),
-    frame=part_frame,
-    subject=visual,
-)
-```
-
-`cadquery_anchor(...)` selects planar faces by outward normal/support location
-and resolves edge/corner adjacency from BRep topology, never transient face
-indices. Multiple support faces and UV points in holes fail explicitly.
-
-## Compatibility APIs
-
-Existing code remains valid:
-
-- `surface_frame(...)` is the compatibility view of `surface_anchor(...)`.
-- `place_on_surface(...)`, `place_on_face(...)`, and `place_on_face_uv(...)`
-  retain their signatures and now use the shared Anchor/rigid-frame math.
-- `wrap_mesh_onto_surface(...)` and `wrap_profile_onto_surface(...)` retain their
-  specialized deformation behavior over the shared surface query.
-- `align_centers(...)` retains its selected-axis AABB contract.
-- `proud_for_flush_mount(...)` is deprecated. New code should attach an explicit
-  child support Anchor with `clearance=`; the old helper remains as a v0 shim.
-- Legacy `place_on_face_uv(...)` still clamps UV and margin values for
-  compatibility. New `AnchorSelector` values are strict.
+`place_on_surface` / `place_on_face(_uv)` remain compatibility helpers;
+`proud_for_flush_mount(...)` is deprecated. Full signatures and compatibility
+semantics remain in `55_placement_reference.md`.
 
 ## Final Validation
 

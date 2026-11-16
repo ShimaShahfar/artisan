@@ -521,7 +521,35 @@ def _access_gate_cycle(graph: dict[str, list[str]]) -> list[str] | None:
     return None
 
 
-def access_gate_check(parts: list[dict[str, Any]], joints: list[dict[str, Any]]) -> GateResult:
+def resolve_blueprint_access_gates(
+    blueprint: dict[str, Any],
+) -> tuple[dict[str, list[str]], list[dict[str, str]], list[dict[str, Any]]]:
+    from sdk._core.v0._access_gate import resolve_access_gate_graph
+
+    by_child = {
+        str(joint["child"]): str(joint["name"])
+        for joint in blueprint.get("joints") or []
+        if isinstance(joint, dict)
+        and joint.get("child")
+        and joint.get("name")
+        and (joint.get("type") is None or joint.get("type") in _MOVING_JOINT_TYPES)
+    }
+    sources = {
+        str(coupling["follower"]): str(coupling["driver"])
+        for coupling in blueprint.get("couplings") or []
+        if isinstance(coupling, dict)
+        and coupling.get("type") in ({"proportional"} | NONLINEAR_COUPLING_TYPES)
+        and coupling.get("driver")
+        and coupling.get("follower")
+    }
+    return resolve_access_gate_graph(blueprint.get("parts") or [], by_child, sources)
+
+
+def access_gate_check(
+    parts: list[dict[str, Any]],
+    joints: list[dict[str, Any]],
+    couplings: list[dict[str, Any]] | None = None,
+) -> GateResult:
     parts = parts or []
     part_names = {
         p["name"] for p in parts if isinstance(p, dict) and isinstance(p.get("name"), str)
@@ -551,6 +579,7 @@ def access_gate_check(parts: list[dict[str, Any]], joints: list[dict[str, Any]])
             )
             continue
         gates = mg.get("gates")
+
         if gates is None or (isinstance(gates, list) and len(gates) == 0):
             continue
         if not isinstance(gates, list) or not all(isinstance(g, str) for g in gates):
@@ -589,6 +618,12 @@ def access_gate_check(parts: list[dict[str, Any]], joints: list[dict[str, Any]])
                     f"{graph[gate]!r} — nested access gates are unsupported; "
                     "gate on a directly openable part"
                 )
+
+    if not failures and n_decls:
+        _, unresolved, issues = resolve_blueprint_access_gates(
+            {"parts": parts, "joints": joints, "couplings": couplings or []}
+        )
+        failures.extend(value["detail"] for value in [*unresolved, *issues])
 
     if failures:
         return GateResult(

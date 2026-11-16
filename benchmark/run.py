@@ -59,6 +59,14 @@ def parse_args(argv: list[str] | None) -> argparse.Namespace:
     )
     parser.add_argument("--model")
     parser.add_argument("--thinking", choices=("low", "med", "medium", "high", "xhigh", "max"))
+    for role in ("design", "coding", "review"):
+        parser.add_argument(f"--{role}-model")
+        parser.add_argument(
+            f"--{role}-provider", choices=("openai", "anthropic", "openrouter", "gemini", "google")
+        )
+        parser.add_argument(
+            f"--{role}-thinking", choices=("low", "med", "medium", "high", "xhigh", "max")
+        )
     parser.add_argument("--max-cost-usd", type=float)
     parser.add_argument(
         "--from-run",
@@ -81,25 +89,25 @@ def settings(args: argparse.Namespace) -> tuple[dict[str, Any], Path, Path]:
 
     configured = os.environ.get("ARTISAN_CONFIG", "").strip()
     path = (
-        Path(configured).expanduser().absolute()
-        if configured
-        else PROJECT / ".artisan/config.toml"
+        Path(configured).expanduser().absolute() if configured else PROJECT / ".artisan/config.toml"
     )
     config = load_config(path) if configured or path.is_file() else {}
-    overrides = {name: getattr(args, name) for name in ("provider", "model", "thinking")}
+    overrides = vars(args)
     apply_runtime_config(config, overrides)
     effective = {
         "provider": os.environ.get("ARTISAN_PIPELINE_PROVIDER", "openai"),
         "model": os.environ.get("ARTISAN_PIPELINE_MODEL", DEFAULT_TEXT_MODEL),
         "thinking": os.environ.get("ARTISAN_PIPELINE_THINKING", "high"),
     }
+    from pipeline.providers import effective_pipeline_model, pipeline_provider, pipeline_thinking
+
     effective["roles"] = {
-        role.lower(): {
-            key: os.environ.get(f"ARTISAN_PIPELINE_{key.upper()}_{role}", value)
-            for key, value in effective.items()
-            if key != "roles"
+        role: {
+            "provider": pipeline_provider(role),
+            "model": effective_pipeline_model(role),
+            "thinking": pipeline_thinking(role),
         }
-        for role in ("DESIGN", "CODING", "REVIEW")
+        for role in ("design", "coding", "review")
     }
     workspace = (
         Path(
@@ -269,7 +277,17 @@ def process_case(
             command += ["--workspace", str(workspace)]
             if config_path.is_file():
                 command += ["--config", str(config_path)]
-            for name in ("provider", "model", "thinking", "max_cost_usd"):
+            for name in (
+                "provider",
+                "model",
+                "thinking",
+                "max_cost_usd",
+                *(
+                    f"{role}_{key}"
+                    for role in ("design", "coding", "review")
+                    for key in ("provider", "model", "thinking")
+                ),
+            ):
                 value = getattr(args, name)
                 if value is not None:
                     command += ["--" + name.replace("_", "-"), str(value)]

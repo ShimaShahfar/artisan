@@ -86,6 +86,45 @@ OPENAI_GPT_6_ASTRA_PRICING: dict[str, float] = {
     "output_above_threshold": 75.00,
 }
 
+OPENAI_GPT_6_1_SOL_PRICING: dict[str, float] = {
+    "input_uncached": 2.00,
+    "input_cached": 0.10,
+    "input_cache_write": 2.50,
+    "output": 10.00,
+    "prompt_tier_threshold_tokens": 272_000,
+    "input_uncached_above_threshold": 4.00,
+    "input_cached_above_threshold": 0.20,
+    "input_cache_write_above_threshold": 5.00,
+    "output_above_threshold": 15.00,
+}
+
+
+OPENAI_GPT_6_1_TERRA_PRICING: dict[str, float] = {
+    "input_uncached": 1.00,
+    "input_cached": 0.05,
+    "input_cache_write": 1.25,
+    "output": 5.00,
+    "prompt_tier_threshold_tokens": 272_000,
+    "input_uncached_above_threshold": 2.00,
+    "input_cached_above_threshold": 0.10,
+    "input_cache_write_above_threshold": 2.50,
+    "output_above_threshold": 7.50,
+}
+
+
+OPENAI_GPT_6_LUNA_PRICING: dict[str, float] = {
+    "input_uncached": 0.10,
+    "input_cached": 0.01,
+    "input_cache_write": 0.125,
+    "output": 0.50,
+    "prompt_tier_threshold_tokens": 272_000,
+    "input_uncached_above_threshold": 0.20,
+    "input_cached_above_threshold": 0.02,
+    "input_cache_write_above_threshold": 0.25,
+    "output_above_threshold": 0.75,
+}
+
+
 ANTHROPIC_OPUS_PRICING: dict[str, float] = {
     "input_uncached": 5.0,
     "input_cached": 0.5,
@@ -117,7 +156,6 @@ GEMINI_3_5_FLASH_PRICING: dict[str, float] = {
 
 @dataclass(slots=True)
 class CostBreakdown:
-
     prompt_tokens: int = 0
     cached_tokens: int = 0
     uncached_prompt_tokens: int = 0
@@ -254,7 +292,6 @@ def reported_breakdown(usage: dict[str, int]) -> CostBreakdown:
 
 @dataclass(slots=True)
 class CostTracker:
-
     model_id: str
     pricing: dict[str, float] | None
     cost_source: str = "priced"
@@ -450,6 +487,9 @@ def pricing_for_provider_model(provider: str, model_id: str) -> dict[str, float]
         "gpt-5.6-terra": OPENAI_GPT_5_6_TERRA_PRICING,
         "gpt-5.6-luna": OPENAI_GPT_5_6_LUNA_PRICING,
         "gpt-6-astra": OPENAI_GPT_6_ASTRA_PRICING,
+        "gpt-6.1-sol": OPENAI_GPT_6_1_SOL_PRICING,
+        "gpt-6.1-terra": OPENAI_GPT_6_1_TERRA_PRICING,
+        "gpt-6-luna": OPENAI_GPT_6_LUNA_PRICING,
     }.get(model)
 
 

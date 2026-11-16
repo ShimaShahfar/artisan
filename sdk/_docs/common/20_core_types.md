@@ -87,42 +87,9 @@ in a relation. If it is pure styling proportion, keep the literal.
 
 ### Seating One Visual Against Another In The Same Part
 
-```python
-from sdk import (
-    AnchorSelector,
-    ArticulatedObject,
-    Box,
-    FrameRef,
-    Origin,
-    PlacementTarget,
-    anchor,
-    attach,
-)
-
-model = ArticulatedObject(name="control_drawer")
-part = model.part("drawer")
-
-# Own coordinate: hand-written Origin.
-fascia = part.visual(
-    Box((0.36, 0.018, 0.11)),
-    origin=Origin(xyz=(0.0, 0.12, 0.055)),
-    name="fascia",
-)
-# Dependent coordinate: no literal, the relation computes it.
-display = part.visual(Box((0.14, 0.006, 0.05)), name="display_backing")
-
-# Both Anchors take the OWNING PART's frame — the anchor() default would resolve
-# to each Visual and attach() would reject the pair. See 50_placement.md.
-frame = FrameRef.part_local(part)
-seat = attach(
-    anchor(display, AnchorSelector.face("-y"), frame=frame),
-    anchor(fascia, AnchorSelector.face("+y"), frame=frame),
-    axis_map={"+z": "-z", "+x": "+x"},
-)
-model.bind_placement(PlacementTarget.visual(display), seat)
-
-seated_origin = display.origin  # Origin(xyz=(0.0, 0.132, 0.055))
-```
+Read `50_placement.md` for the canonical runnable recipe. Both Anchors must use
+`frame=FrameRef.part_local(part)` for the owning Part; mating faces need opposed
+normals via `axis_map`. Bind the result through `model.bind_placement`.
 
 ## Geometry Descriptors
 
@@ -306,6 +273,9 @@ MotionLimits(
 - `effort`: positive effort limit.
 - `velocity`: positive velocity limit.
 - `lower`, `upper`: optional joint-position bounds.
+
+Use keyword arguments for position bounds: `MotionLimits(lower=0.0, upper=0.5)`.
+`MotionLimits(0.0, 0.5)` instead sets effort and velocity; it does not set bounds.
 
 ### `MotionProperties`
 

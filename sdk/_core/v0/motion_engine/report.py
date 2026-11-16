@@ -37,8 +37,8 @@ from .sweep import (
 )
 from .world import build_collision_world
 
-MOTION_SCAN_ALGORITHM_VERSION = "motion-evidence-v14"
-MOTION_EVIDENCE_SCHEMA_VERSION = "motion-evidence-envelope-v14"
+MOTION_SCAN_ALGORITHM_VERSION = "motion-evidence-v15"
+MOTION_EVIDENCE_SCHEMA_VERSION = "motion-evidence-envelope-v15"
 DEPTH_POLICY_VERSION = "epa-pieces-v1"
 DETECTOR_POLICY_VERSION = "detector-policy-v1"
 
@@ -134,63 +134,9 @@ def resolve_gate_map(
     blueprint: dict[str, Any] | None,
     model: object,
 ) -> tuple[dict[str, list[str]], list[dict[str, str]], list[dict[str, Any]]]:
-    moving_by_child = {
-        str(joint.child): str(joint.name)
-        for joint in _moving_joints(model)
-        if isinstance(getattr(joint, "child", None), str)
-    }
-    gate_map: dict[str, list[str]] = {}
-    unresolved: list[dict[str, str]] = []
-    topology_issues: list[dict[str, Any]] = []
-    for part in (blueprint or {}).get("parts", []) if isinstance(blueprint, dict) else []:
-        if not isinstance(part, dict) or not isinstance(part.get("motion_gate"), dict):
-            continue
-        part_name = part.get("name")
-        if not isinstance(part_name, str):
-            continue
-        target_joint = moving_by_child.get(part_name)
-        if target_joint is None:
-            unresolved.append(
-                {"part": part_name, "role": "gated", "detail": "no movable joint in built model"}
-            )
-            continue
-        gate_joints: list[str] = []
-        for gate_part in part["motion_gate"].get("gates") or []:
-            gate_joint = moving_by_child.get(str(gate_part))
-            if gate_joint is None:
-                unresolved.append(
-                    {
-                        "part": str(gate_part),
-                        "role": "gate",
-                        "detail": f"gate of '{part_name}' has no movable joint in built model",
-                    }
-                )
-            else:
-                if gate_joint == target_joint:
-                    topology_issues.append(
-                        {
-                            "state": "unsupported_gate_topology",
-                            "target_joint": target_joint,
-                            "chain": [target_joint, gate_joint],
-                            "detail": "target joint cannot gate itself",
-                        }
-                    )
-                else:
-                    gate_joints.append(gate_joint)
-        if gate_joints:
-            gate_map[target_joint] = list(dict.fromkeys(gate_joints))
-    for target_joint, gate_joints in sorted(gate_map.items()):
-        nested = [gate_joint for gate_joint in gate_joints if gate_joint in gate_map]
-        if nested:
-            topology_issues.append(
-                {
-                    "state": "unsupported_gate_topology",
-                    "target_joint": target_joint,
-                    "chain": [target_joint, nested[0], *gate_map[nested[0]]],
-                    "detail": "recursive gate witness composition is unsupported",
-                }
-            )
-    return gate_map, unresolved, topology_issues
+    from .._access_gate import resolve_model_access_gates
+
+    return resolve_model_access_gates(blueprint, model)
 
 
 def motion_request_key(

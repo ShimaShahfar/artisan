@@ -101,13 +101,26 @@ belt-linked sliders, or other mechanisms where one scalar joint should follow
 another as `q_follower = multiplier * q_source + offset`. Do not use it to
 represent non-linear couplings or true closed-loop mechanics.
 
-**Prefer `model.couple(driver, follower, sense=..., mapping=...)`** over hand-writing
-`mimic=Mimic(...)`: it computes the multiplier and any unit conversion
-deterministically from the two joints' limits, so you never compute a ratio or
-radians yourself. `mapping="full"` makes the driver's full motion sweep the
-follower's full travel (one revolution for a continuous driver); a number is an
-explicit ratio. `sense="same"`/`"opposite"` sets the direction. The offset is
-always 0 — both joints' rest pose (q=0) is the as-built pose and must correspond.
+### Coupling Parameters
+
+Declare both joints, then prefer `model.couple(driver, follower, ...)` over
+hand-writing `mimic=Mimic(...)`. Pipeline Coding must copy each Blueprint
+`{driver, follower, type, spec}` exactly, invent no couplings, and not hand-compute
+coefficients. One driver may drive several followers via one call each.
+
+For `kind="proportional"` (the default), choose exactly one form:
+
+| Blueprint field | Call | Meaning |
+| --- | --- | --- |
+| `mapping: "full"` | `mapping="full"` | One bounded driver range, or one continuous-driver revolution, spans the bounded follower's travel. |
+| numeric `mapping` | `mapping=<positive ratio>` | Dimensionless SAME-DOMAIN ratio only (rotary→rotary or linear→linear). Cross-domain numeric mapping is rejected. |
+| `turns: N` | `turns=N` | N positive rotary-driver revolutions span the bounded follower's travel; SDK derives the multiplier, including rotary→linear unit conversion. |
+
+Pass `turns` OR `mapping`, never both; copy the field the Blueprint declared.
+Use `turns=N` or `mapping="full"` for cross-domain rotary→linear coupling.
+`sense="same"`/`"opposite"` sets direction. The offset is always 0: both joints'
+as-built rest poses q=0 must correspond. The follower is derived; pose the driver,
+never the follower, and do not assign it independent motion.
 
 For a specific mechanism, `couple()` also fits a **nonlinear template** to a
 degree-4 polynomial over the template's single-valued (monotone) window measured
@@ -122,13 +135,13 @@ the follower's `Mimic` carries `poly=(a0=0, a1, .., a4)` plus that secant.
 
 `couple()` also expresses **dynamic behaviors** (the follower moves under its own
 force law after a trigger, realized by a physics engine): `kind="latch_release"`
-(`trigger_at`, `follower_goes`, `strength`), `kind="self_closer"` (`closes_to`,
+(`trigger_at`, `follower_goes`, `strength` — e.g. `trigger_at="max", follower_goes="max", strength="firm"`), `kind="self_closer"` (`closes_to`,
 `threshold`, `strength`; set driver == follower), `kind="momentary"`
 (`follower_direction`, `speed`). These set the follower's `behavior`
 (`ArticulationBehavior`) plus a joint spring (`MotionProperties.spring_stiffness`/
 `spring_ref`) or velocity drive. MJCF emits the joint spring / velocity actuator;
 USD authors a DriveAPI target + `physics:behavior:*` attributes; URDF cannot
-express the trigger. A joint may have a mimic OR a behavior, not both.
+express the trigger. A joint may have a mimic OR a behavior, not both. Copy the Blueprint's qualitative `min`/`max`, strength, and speed fields verbatim; the SDK resolves numeric targets. For `self_closer`, driver and follower are the SAME joint. Cam uses `lift` and `rise_angle`; there is no `dwell_angle` parameter.
 
 Plain movable joints may instead declare passive hand feel:
 
@@ -157,18 +170,29 @@ The export resolver derives physical damping/friction from the enriched subtree
 mass, full inertia tensor, joint axis, and gravity loading. Coding should copy the
 blueprint semantics, never tune raw physics values.
 
-`couple()` (and `mimic`) may be **cross-domain**: a rotary driver
-(revolute/continuous) can drive a linear follower (prismatic) — for example a focus
-knob raising a focus carriage, or a lever releasing a gas-lift column. The
-relationship stays affine; the `multiplier` carries the unit conversion (metres per
-radian for a rack-and-pinion or lead-screw drive). The driver and follower must each
-be a scalar joint (revolute/continuous/prismatic). **Chains are not allowed** (a
-follower may not itself be a driver — couple each follower to its root driver and
-compose the ratios), the source must exist, and the mimic graph must be acyclic.
-When the driver has finite limits, the follower's reached range must stay within its
-own limits. A continuous driver of a bounded follower is itself bounded (it stops
-when the follower jams) and exports as a limited joint. The follower is derived, so
-you do not pose it directly — drive its source.
+Both coupling endpoints must be scalar joints. **Chains are not allowed**: couple
+each follower to its root driver and compose ratios; the source must exist and
+the mimic graph must be acyclic. A bounded driver cannot exceed its follower's
+limits. A continuous driver with a bounded follower exports as limited at the
+follower's endpoints. Cross-domain `turns`/`full` derive the necessary unit conversion;
+these restrictions do not permit a cross-domain numeric mapping.
+
+### Transmission Geometry and Functional Scope
+
+Joints, supported couplings and the corresponding runtime express function; they
+do not require inferred hidden controls/valves, internal force-transmission contact or contact-driven
+actuation. Reconstruct/simulate an internal physical mechanism only when the original
+user explicitly requests it. An inferred blueprint rationale/acceptance or old QA
+cannot add that requirement, even if it labels the internal control "primary".
+Excluded hidden structure receives no QA, issue or score penalty. Remove/rewrite
+assertions based only on that inference; do not add implicit transmission geometry.
+
+Preserve depicted controls/linkages, their form, placement, attachment, accessibility,
+action direction and clearance. Keep bearing/barrel and arm/pad visuals separately
+named where natural, so bearing contact cannot hide arm/body penetration. Review
+still verifies EACH declared coupling and visible-control operation. Kinematic FK
+does not prove dynamic behavior: those claims need the corresponding runtime;
+plain URDF alone does not implement every supported dynamic behavior.
 
 ## Frame And Direction Conventions
 

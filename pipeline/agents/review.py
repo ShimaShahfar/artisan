@@ -31,8 +31,14 @@ def _acceptance_block(blueprint: dict) -> str:
         return ""
     body = "\n".join(f"- {a}" for a in acceptance)
     return (
-        "ACCEPTANCE criteria the blueprint commits to (the STABLE goalposts — "
-        "grade against EACH, do not invent unrelated bounds):\n" + body + "\n\n"
+        (
+            "ACCEPTANCE criteria the blueprint commits to (the STABLE goalposts — grade "
+            "against EACH within system mechanism scope, do not invent unrelated bounds; "
+            "inferred hidden controls/internal transmission impose no QA, issue or score "
+            "penalty, even when old acceptance calls them primary):\n"
+        )
+        + body
+        + "\n\n"
     )
 
 
@@ -298,8 +304,15 @@ def _handoff_block(h: DeveloperHandoff | None) -> str:
     if h.driver_reach_findings:
         lines.append("")
         lines.append(
-            "DRIVER-REACH FINDINGS (evidence, NOT a verdict). Apply the system "
-            "driver-reach policy to each named joint, blocked pose, pair, and reachable fraction."
+            (
+                "DRIVER-REACH FINDINGS (evidence, NOT a verdict). Render the named blocked pose "
+                "and distinguish a real intended stop from a clearance defect. Access-gated "
+                "joints were already measured gate-open. A confirmed defect is BLOCKING when "
+                "reachable_fraction < 0.5, otherwise MAJOR. Require clearance at the named pair; "
+                "shorten MotionLimits only when real intended travel is genuinely shorter, never "
+                "merely to hide contact. Obtain clearance within the intended envelope "
+                "(bore/throat/cavity), not by growing or cantilevering the part off its host."
+            )
         )
         for rf in h.driver_reach_findings[:6]:
             nom = rf.get("nominal", ["?", "?"])
@@ -379,8 +392,17 @@ def _handoff_block(h: DeveloperHandoff | None) -> str:
     if h.coupling_rollout:
         lines.append("")
         lines.append(
-            "COUPLING ROLLOUT SMOKE (evidence, NOT a verdict). Apply the system coupling "
-            "rollout policy to each status, check, track, blocking pair, and force value."
+            (
+                "COUPLING ROLLOUT SMOKE (evidence, NOT a verdict). Conformance/FK checks the "
+                "coupling; this optional rollout tests movement under shipped contacts. A "
+                "free_motion JAM with a persistent non-exempt blocking_pair is a contact defect: "
+                "confirm the named pair against mid-range/open renders, raise BLOCKING and score "
+                "contacts_clearances < 5. Require clearance; shorten limits only for genuinely "
+                "shorter intended travel. A spring_return/momentary FAIL is a model-fixable "
+                "behavior-strength/speed issue. Inconclusive contact-free tracking or divergence "
+                "belongs in summary, never an issue by itself. A same-pair driver-reach finding "
+                "corroborates a dynamic jam; geometry alone is not a rollout."
+            )
         )
         for cr in h.coupling_rollout[:6]:
             cp = cr.get("coupling", {})
@@ -508,26 +530,29 @@ def _build_repair_task_text(
     allowances: list[str],
 ) -> str:
     blocks = [
-        "REPAIR ROUND — the developer reports the prior round's issues addressed "
-        "(handoff below). The ORIGINAL USER REQUEST, blueprint, ACCEPTANCE criteria, "
-        "rubric, checklist, and reference imagery from the first review message above "
-        "STILL BIND (they are not re-pasted; prior-round renders were dropped to save "
-        "context).\n"
-        "This round is VERIFY-FIRST, not a from-scratch review. Deterministic evidence "
-        "gathered on the CURRENT build is attached below when available: your "
-        "accumulated qa_tests re-run and a fresh standard render set. Work from it:\n"
-        "1. Check each issue you raised last round against the evidence — did the fix "
-        "actually land?\n"
-        "2. Check the handoff's changed/intentional claims against what you can see; "
-        "changes BEYOND the issues' scope deserve the same scrutiny as the fixes "
-        "(a repair can introduce a new fault elsewhere).\n"
-        "3. Gather MORE evidence (tests/probes/renders/crops) only where the attached "
-        "set cannot answer — a failing qa test, a suspicious region, a part the "
-        "standard views don't show (interior → render open + focus). You judge how "
-        "deep to dig: a clean fix needs no extra evidence; anything surprising does.\n"
-        "4. Re-grade EVERY rubric dimension against the SAME acceptance, raise only "
-        "the issues that REMAIN or were NEWLY introduced, then submit_review as "
-        "before.\n\n",
+        (
+            "REPAIR ROUND — the developer reports the prior round's issues addressed "
+            "(handoff below). The ORIGINAL USER REQUEST, blueprint, ACCEPTANCE criteria, "
+            "rubric, checklist, and reference imagery from the first review message above "
+            "STILL BIND subject to the system mechanism scope (they are not re-pasted; "
+            "prior-round renders were dropped to save context).\nThis round is VERIFY-FIRST, "
+            "not a from-scratch review. Deterministic evidence gathered on the CURRENT build "
+            "is attached below when available: your accumulated qa_tests re-run and a fresh "
+            "standard render set. Work from it:\n1. Remove/rewrite old QA assertions and "
+            "withdraw issues/score penalties based only on inferred hidden controls or "
+            "internal actuation contact, even if old acceptance called them primary. "
+            "Preserve all other valid QA; rerun QA after test changes. Check each remaining "
+            "issue you raised last round against the evidence — did the fix actually "
+            "land?\n2. Check the handoff's changed/intentional claims against what you can "
+            "see; changes BEYOND the issues' scope deserve the same scrutiny as the fixes (a "
+            "repair can introduce a new fault elsewhere).\n3. Gather MORE evidence "
+            "(tests/probes/renders/crops) only where the attached set cannot answer — a "
+            "failing qa test, a suspicious region, a part the standard views don't show "
+            "(interior → render open + focus). You judge how deep to dig: a clean fix needs "
+            "no extra evidence; anything surprising does.\n4. Re-grade EVERY rubric dimension "
+            "against the SAME acceptance, raise only the issues that REMAIN or were NEWLY "
+            "introduced, then submit_review as before.\n\n"
+        ),
     ]
     handoff_block = _handoff_block(handoff)
     if handoff_block:

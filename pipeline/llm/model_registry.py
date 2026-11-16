@@ -18,12 +18,20 @@ from pipeline.llm.errors import ProviderConfigurationError
 
 ModelRole = Literal["text", "compaction", "image_envelope", "image_tool"]
 DEFAULT_TEXT_MODEL = "gpt-6-astra"
-DEFAULT_COMPACTION_MODEL = "gpt-5.6-sol"
+DEFAULT_COMPACTION_MODEL = "gpt-6.1-sol"
+DEFAULT_ROLE_MODELS = {
+    "design": DEFAULT_TEXT_MODEL,
+    "coding": "gpt-6.1-sol",
+    "review": "gpt-6.1-sol",
+}
 DEFAULT_IMAGE_TOOL_MODEL = "gpt-image-2.5-sunburst"
 
 _TEXT_ROLES = frozenset({"text", "compaction", "image_envelope"})
 MODEL_CAPABILITIES: dict[str, frozenset[str]] = {
     "gpt-6-astra": _TEXT_ROLES,
+    "gpt-6.1-sol": _TEXT_ROLES,
+    "gpt-6.1-terra": _TEXT_ROLES,
+    "gpt-6-luna": _TEXT_ROLES,
     "gpt-5.6-sol": _TEXT_ROLES,
     "gpt-5.5": _TEXT_ROLES,
     "gpt-5.5-2026-04-23": _TEXT_ROLES,
@@ -46,6 +54,14 @@ def default_model_for_provider(provider: str) -> str:
         return PROVIDER_DEFAULT_MODELS[provider]
     except KeyError as exc:
         raise ProviderConfigurationError(f"Unsupported provider: {provider}") from exc
+
+
+def default_model_for_role(provider: str, role: str | None = None) -> str:
+    provider = normalize_provider_name(provider).value
+    role = role.lower() if role else None
+    if provider == "openai" and role in DEFAULT_ROLE_MODELS:
+        return DEFAULT_ROLE_MODELS[role]
+    return default_model_for_provider(provider)
 
 
 def validate_provider_model(provider: str, model_id: str, role: ModelRole = "text") -> str:
@@ -206,7 +222,7 @@ def validate_runtime_configuration(
                 values,
                 f"ARTISAN_PIPELINE_MODEL_{role.upper()}",
                 _configured_value(
-                    values, "ARTISAN_PIPELINE_MODEL", default_model_for_provider(selected)
+                    values, "ARTISAN_PIPELINE_MODEL", default_model_for_role(selected, role)
                 ),
             ),
             "text",

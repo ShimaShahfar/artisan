@@ -10,17 +10,32 @@ binding acceptance criteria. CodingAgent's `run_tests()` remains allowances-only
 
 ## Call Contract
 
-Tool parameters:
-
-- `code: str`
-- `timeout_ms: int = 600000`
-- `include_stdout: bool = False`
+Pipeline CodingAgent and ReviewAgent accept only optional `code: str`:
+omit it for a structural summary, or pass a snippet for measurements. Measurement
+execution has a fixed 120-second timeout; neither Pipeline tool exposes timeout
+or stdout options.
 
 Execution rules:
 
 - Write normal Python code and call `emit(value)` exactly once.
-- `value` must be JSON-serializable.
+- `value` may contain JSON values, paths, SDK `Origin`, `RigidFrame`, `Anchor`,
+  `FrameRef`, articulations, materials, primitive/mesh/visual descriptors,
+  inertial values, motion limits, mimic and rotary connector specifications,
+  finite/empty OCP `Bnd_Box`, and NumPy scalars/arrays (at most 4096 elements).
+  Frames expose `position` and `basis`; anchors expose their pose, frame and named
+  subject; articulations expose names, endpoints, origin, axis, limits and mimic.
+  Mesh descriptors expose paths/scale and collision-piece counts, not mesh vertices
+  or every collision piece. Mimic polynomial summaries show at most 16 coefficients,
+  their full count and a truncation flag. Open/infinite kernel bounds need finite
+  clipping or `aabb(...)`. This is a selected-field summary, not a recursive dump
+  of the model, geometry, metadata or provenance. Slice large arrays before emitting them. Nesting is
+  limited to 32 levels; unsupported values still produce `non_serializable_result`.
 - Do not mutate files, spawn subprocesses, or use the network.
+- The isolated snippet's working directory is the bound model workspace, so
+  `Path('reports/physics_validation.json')` and normal `assets/meshes/...` paths
+  resolve there. Prefer the helpers below when writing reusable probes. In frozen
+  inspection, mesh filenames refer to private snapshot copies while reports still
+  come from the current workspace; source and candidate files are preserved.
 
 ## Preloaded Names
 
@@ -29,16 +44,34 @@ Execution rules:
 - `emit(value)`
 - `catalog()`
 
+Use the injected `object_model` or `ctx.model`; do not rebuild or re-import the
+authored source to inspect it. For compatibility, `import model` and
+`from model import object_model` expose that exact same loaded inspection object.
+This execution-local module contains only `object_model`, not author functions
+or arbitrary source globals, and never runs `model.py` a second time.
+
+### `workspace_path(relative: str | Path = ".") -> Path`
+
+Return a path under the bound model workspace, including `reports/...`. Absolute
+paths inside that workspace are accepted; paths escaping it are rejected.
+It does not create or write files.
+
+### `mesh_path(mesh_or_filename: object) -> Path`
+
+Resolve a mesh visual, SDK `Mesh`, or its filename against the active inspection
+asset root. This also works when the mesh lives in a private frozen snapshot.
+For example, `trimesh.load(mesh_path(visual('body', 'shell')), force='mesh')`.
+
 ## Lookup and Pose Helpers
 
-### `pose(mapping: dict[str, float | Origin] | None = None, **kwargs: float | Origin) -> ContextManager`
+### `pose(mapping: dict[str, float] | None = None, **kwargs: float) -> ContextManager`
 
 Temporarily apply articulation positions.
 
-- Inputs: articulation names mapped to scalar joint positions or `Origin(...)` for `FLOATING`.
+- Inputs: Pipeline articulation names mapped to scalar joint positions.
 - Revolute and continuous positions are radians; prismatic positions are
-  meters. Floating positions use `Origin.xyz` in meters and `Origin.rpy` in radians.
-- Positive scalar values follow the joint convention encoded by `axis`. Floating articulations do not use `axis`.
+  meters.
+- Positive scalar values follow the joint convention encoded by `axis`.
 - Return: context manager for `with pose(...):`.
 
 ### `part(name: str) -> object`
@@ -49,9 +82,12 @@ Return the named part.
 
 Return the named articulation.
 
-### `visual(part_name: str, visual_name: str) -> object`
+### `visual(part_or_name: object, visual_name: str) -> object`
 
-Return a named visual from a named part.
+Return a named visual from a part object or name, using the same owner lookup as
+`visuals(...)`. For example, `visual(part('body'), 'shell')`.
+For `request_render(focus=...)`, a unique visual name or `part::visual` selects
+that visual; ambiguous bare names require qualification. Part/joint names retain precedence.
 
 ### `parts() -> list[object]`
 
@@ -236,7 +272,7 @@ Return approximate bilateral symmetry report.
 ## Full-collision motion signals (PENETRATION / SIM-JAM)
 
 The build and review feedback name two deterministic full-collision signals. Both mean
-a moving part's BODY does not clear a neighbour under full-collision checks (`filterparent` disabled),
+a moving part's BODY does not clear a neighbour under 碰撞全开 (`filterparent` disabled),
 which every rest-baselined screen misses. Recognise them and probe them:
 
 - **PENETRATION `a↔b depth≈N mm along <axis>`** — the exact source geometry has `a` and
@@ -244,8 +280,9 @@ which every rest-baselined screen misses. Recognise them and probe them:
   from rest` means it is already there when closed. It is a geometry defect that needs
   positive clearance; `<axis>` is the deepest-contact normal (a locating hint, NOT a
   prescribed fix direction). Which fix — resize/reposition the mover, widen the opening,
-  add/swap a connector — is yours to judge from the whole design; NEVER clamp joint limits
-  or add `allow_overlap`. Confirm and measure with `pair_report(a, b)` (→ `min_distance`
+  add/swap a connector — is yours to judge from the whole design. Do not clamp limits
+  to hide contact; change travel only when real intended travel is genuinely shorter.
+  Do not add `allow_overlap` to excuse body interference. Measure with `pair_report(a, b)` (→ `min_distance`
   < 0) and `gap_report(a, b, axis="<axis>")` at the named pose.
 - **SIM-JAM `joint J reaches only N% ... pair a↔b`** — MuJoCo drove joint `J` under full
   collision and it tracked only `N%` of its contact-free travel because `a↔b` resisted (a
@@ -324,11 +361,3 @@ emit(
 ## See Also
 
 - `80_testing.md` for the persistent test API
-
-## Floating pose notes
-
-- `FLOATING` is outside the three-agent Pipeline authoring contract. The notes
-  below document the lower-level SDK API only; do not create one in `model.py`.
-- `pose(...)` accepts mixed values: scalar `float` for scalar joints, `Origin(...)` for `FLOATING`.
-- `sample_poses(...)` returns the same mixed pose-map shape. Floating joints sample only `Origin()` by default unless the articulation metadata provides explicit `qc_samples` made of `Origin(...)` values.
-- Probe `summary(joint)` reports floating joints as rigid 6-DOF motion with `Origin` pose values rather than an axis-driven scalar motion model.

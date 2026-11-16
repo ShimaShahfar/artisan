@@ -1,5 +1,5 @@
 Use case: infographic-diagram
-Asset type: engineering design board — the visual ground truth for 3D-modeling an articulated asset, read by a CAD/coding agent that also holds the exact numeric blueprint
+Asset type: engineering design board — a fallible visual aid for 3D-modeling an articulated asset. User references govern depicted appearance and the supplied blueprint governs engineering intent; this generated board cannot override either
 Primary request: a clean, professional technical design board of {subject}
 Style/medium: professional product / industrial-design technical design board — render the complete assembly and the orthographic views with REALISTIC materials and surface finish under soft, even studio lighting (gentle reflections, soft contact shadows); keep the exploded, kinematic and cutaway panels clean, evenly lit and technically legible (still in true material colour, readability first)
 Composition/framing: one multi-panel reference sheet, panels clearly separated and each individually legible —
@@ -13,11 +13,11 @@ Articulation: {articulation}
 Materials / finishes: {materials}
 Color palette: {palette}
 Scale: real-world scale in meters; annotate the overall bounding envelope ({key_proportions}) once — no per-part dimension table, those exact numbers live in the blueprint.
-Constraints (the modeling truth — applies across every panel above):
+Constraints (apply across every panel above):
   - ALL panels depict the SAME object: every panel shows the same parts as the orthographic views with identical shape/proportion/finish, only separated / posed / sectioned — never restyled or re-proportioned;
   - realistic materials and lighting are SKIN ONLY: they must not restyle, re-proportion, add, hide, or merge any part — use even, soft light and a neutral matte studio backdrop, never dramatic shadow that obscures geometry;
   - one-to-one with the blueprint parts: do NOT invent extra sub-parts, fasteners, screws, rivets, or decorative trim, and do NOT split or merge parts;
-  - any part hollow in reality (shade, carcass, casing, cup, dome, housing) is a thin-wall shell with its real opening, never a solid block; whatever sits inside it is a separate part in the cavity;
+  - any part hollow in reality (shade, carcass, casing, cup, dome, housing) is a thin-wall shell with its real opening, never a solid block; whatever sits inside it has distinct geometry in the cavity. Preserve the blueprint kinematic parts: rigidly attached interior geometry can be a separate visual on its parent, not an invented extra part;
   - every joint's pivot/axis lies on the real hinge/rail line, never at a part's center;
   - keep labels few, large, and legible, using exact blueprint names — rendered text is unreliable, so no dense small print.
-Avoid: dramatic or dark cinematic lighting and heavy cast shadows that hide a part's true shape; invented decorative trim or fasteners not in the parts list; restyling or re-proportioning any part between panels; busy backgrounds, clutter, watermarks, brand logos, and any text other than part/section labels{avoid_extra}
+Avoid: busy backgrounds, clutter, watermarks, brand logos, and text other than part/section labels and the single overall-envelope annotation{avoid_extra}

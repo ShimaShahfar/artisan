@@ -1,4 +1,3 @@
-
 from __future__ import annotations
 
 import copy
@@ -24,6 +23,110 @@ from .inertia import (
 from .types import Box, Collision, Inertia, Inertial, Mesh, Origin
 
 _CONVEX_SKIP_TOL = 1e-6
+
+
+class CollisionRepresentationError(RuntimeError):
+    def __init__(self, details: dict[str, Any]) -> None:
+        self.details = {"kind": "collision_representation", **details}
+        super().__init__(str(details["message"]))
+
+
+def _cavity_contracts(part: Any) -> list[dict[str, Any]]:
+    contracts: list[dict[str, Any]] = []
+    covered_contracts: set[tuple[str, str]] = set()
+
+    def signature(item: Any) -> str:
+        return repr((item.geometry.collision_cavity, item.geometry.scale, item.origin))
+
+    for index, item in enumerate(getattr(part, "collisions", []) or []):
+        geometry = item.geometry
+        if not isinstance(geometry, Mesh) or geometry.collision_cavity is None:
+            continue
+        if not getattr(item, "source_element_id", None):
+            item.source_element_id = f"{part.name}/cavity_source_{index}"
+        uid = getattr(item, "source_visual_uid", None)
+        if uid:
+            covered_contracts.add((uid, signature(item)))
+        contracts.append(
+            {"item": copy.deepcopy(item), "uid": uid, "source": item.source_element_id}
+        )
+    for item in getattr(part, "visuals", []) or []:
+        geometry = item.geometry
+        if not isinstance(geometry, Mesh) or geometry.collision_cavity is None:
+            continue
+        uid = getattr(item, "visual_uid", None)
+        if uid is None or (uid, signature(item)) not in covered_contracts:
+            contracts.append({"item": copy.deepcopy(item), "uid": uid, "source": None})
+    return contracts
+
+
+def _validate_resolved_cavities(
+    part: Any, contracts: list[dict[str, Any]], asset_root: Path
+) -> None:
+    if not contracts:
+        return
+    import numpy as np
+    import trimesh
+
+    for contract in contracts:
+        source = contract["item"]
+        uid, source_id = contract["uid"], contract["source"]
+        replacements = [
+            item
+            for item in part.collisions
+            if (uid is not None and getattr(item, "source_visual_uid", None) == uid)
+            or (source_id is not None and getattr(item, "source_element_id", None) == source_id)
+        ]
+        if not replacements:
+            raise CollisionRepresentationError(
+                {
+                    "code": "cavity_mapping_missing",
+                    "part": part.name,
+                    "element": source.name,
+                    "stage": "final_colliders",
+                    "source_visual_uid": uid,
+                    "source_element_id": source_id,
+                    "message": f"declared cavity has no traceable replacement colliders: {part.name}/{source.name}; preserve source_visual_uid/source_element_id",
+                }
+            )
+        origin, axis, radius, length = source.geometry.collision_cavity
+        probe_transform = trimesh.geometry.align_vectors((0.0, 0.0, 1.0), axis)
+        if probe_transform is None:
+            probe_transform = np.eye(4, dtype=float)
+        probe_transform[:3, 3] = origin
+        probe = trimesh.creation.cylinder(
+            radius=radius, height=length, sections=32, transform=probe_transform
+        )
+        if source.geometry.scale is not None:
+            probe.apply_scale(source.geometry.scale)
+        probe.apply_transform(_origin_to_mat4(source.origin))
+        manager = trimesh.collision.CollisionManager()
+        for index, item in enumerate(replacements):
+            mesh = geometry_to_trimesh(item.geometry, asset_root=asset_root)
+            if mesh is None:
+                raise RuntimeError(f"cannot validate cavity collider: {part.name}/{item.name}")
+
+            if isinstance(item.geometry, Mesh):
+                mesh = mesh.convex_hull
+            manager.add_object(str(index), mesh, transform=_origin_to_mat4(item.origin))
+        hit, contacts = manager.in_collision_single(probe, return_data=True)
+        depth = max((float(contact.depth) for contact in contacts), default=0.0) if hit else 0.0
+        tolerance = _penetration_depth_tolerance()
+        if not math.isfinite(depth):
+            raise RuntimeError("cavity validation returned non-finite penetration")
+        if depth >= tolerance:
+            raise CollisionRepresentationError(
+                {
+                    "code": "cavity_filled",
+                    "part": part.name,
+                    "element": source.name,
+                    "stage": "final_colliders",
+                    "penetration_m": depth,
+                    "tolerance_m": tolerance,
+                    "cavity": source.geometry.collision_cavity,
+                    "message": f"resolved collision representation fills cavity: {part.name}/{source.name} penetration={depth:.6g}m tolerance={tolerance:.6g}m",
+                }
+            )
 
 
 def enrich_for_physics(
@@ -53,6 +156,8 @@ def enrich_for_physics(
     coacd_available: Optional[bool] = None
 
     for part in getattr(compiled_model, "parts", []):
+        cavity_contracts = _cavity_contracts(part)
+
         warnings.extend(_recover_primitive_collisions(part))
 
         note = _inject_part_inertial(
@@ -86,6 +191,7 @@ def enrich_for_physics(
                 warnings.extend(_coacd_part_collisions(part, asset_root=root, cache_dir=cache_dir))
 
         warnings.extend(_admit_mesh_collisions(part, asset_root=root))
+        _validate_resolved_cavities(part, cavity_contracts, root)
 
         warnings.extend(_collision_qa_notes(part, asset_root=root))
     return compiled_model, warnings
@@ -98,7 +204,6 @@ def enrich_inertia_for_physics(
     density_override: Optional[float] = None,
     force_inertia: bool = False,
 ) -> tuple[Any, list[str]]:
-
     warnings: list[str] = []
     if density_override is None:
         env_density = os.environ.get("ARTISAN_INERTIA_DENSITY")
@@ -378,8 +483,6 @@ def _fallback_inertial() -> Inertial:
     )
 
 
-
-
 def _recover_primitive_collisions(part: Any) -> list[str]:
     notes: list[str] = []
     new_collisions: list[Any] = []
@@ -493,7 +596,7 @@ def _coacd_part_collisions(part: Any, *, asset_root: Path, cache_dir: Path) -> l
         working_src = src
         try:
             repair = repair_collision_mesh(src, cache_dir=cache_dir)
-        except Exception as exc:  # noqa: BLE001 - policy below decides fallback vs block
+        except Exception as exc:
             repair = None
             repair_error = f"{type(exc).__name__}: {exc}"
         else:
@@ -525,7 +628,7 @@ def _coacd_part_collisions(part: Any, *, asset_root: Path, cache_dir: Path) -> l
             continue
         try:
             pieces = decompose_mesh(working_src, cache_dir=cache_dir)
-        except Exception as exc:  # noqa: BLE001 — never break export on a CoACD failure
+        except Exception as exc:
             if required:
                 if _append_collision_fallback(
                     new_collisions, part=part, collision=col, reason="coacd_failed"
@@ -567,9 +670,17 @@ def _coacd_part_collisions(part: Any, *, asset_root: Path, cache_dir: Path) -> l
                         f"cavity_fallback: {part.name}/{col.name} penetration={penetration:.6g}m"
                     )
                     continue
-                raise RuntimeError(
-                    f"required collision decomposition fills cavity: {part.name}/{col.name} "
-                    f"penetration={penetration:.6g}m tolerance={tolerance:.6g}m"
+                raise CollisionRepresentationError(
+                    {
+                        "code": "cavity_filled",
+                        "part": part.name,
+                        "element": col.name,
+                        "stage": "coacd",
+                        "penetration_m": penetration,
+                        "tolerance_m": tolerance,
+                        "cavity": cavity,
+                        "message": f"required collision decomposition fills cavity: {part.name}/{col.name} penetration={penetration:.6g}m tolerance={tolerance:.6g}m",
+                    }
                 )
             notes.append(f"cavity_probe: {part.name}/{col.name} penetration={penetration:.6g}m")
         key = pieces[0].parent.name

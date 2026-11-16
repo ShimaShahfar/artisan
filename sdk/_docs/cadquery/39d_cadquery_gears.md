@@ -447,7 +447,8 @@ gear2_build_args={},
 Build a whole meshing spur-gear train in one call — correct centre distances, meshing
 phases (baked into each returned shape), and coupling ratios. Phases are solved
 numerically and cached by layout. Mount the result with ONE uniform transform; never
-rotate a gear individually (that breaks the mesh).
+rotate a gear individually (that breaks the mesh). Worked examples:
+`_examples/cadquery/spur_gear_train`, `_examples/cadquery/planar_gear_train`.
 
 ### `planar_gear_train(nodes, module, *, width, backlash=0.0, pressure_angle=20.0, phase_steps=48)`
 
@@ -562,7 +563,8 @@ ONE uniform transform to the whole chain to reorient it. SCOPE: simple chains on
 (each gear meshes its two neighbours) — not planetary / compound / one-gear-meshing-3+.
 ReviewAgent should confirm the finished chain in `qa_tests.py` with
 `ctx.fail_if_parts_overlap_in_sampled_poses(...)`; CodingAgent must keep
-`run_tests()` allowances-only.
+`run_tests()` allowances-only. A full worked model is in the `spur_gear_train`
+example (`find_examples("spur gear train")`).
 
 ## Notes
 

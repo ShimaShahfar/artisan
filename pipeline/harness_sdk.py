@@ -12,6 +12,7 @@ import shutil
 import subprocess
 import sys
 import time
+import traceback
 from collections.abc import Callable
 from dataclasses import dataclass, field
 from functools import lru_cache
@@ -49,6 +50,21 @@ from sdk.runtime import runtime as sdk_runtime
 from sdk.runtime.accepted_inspection import current_reference, guarded_inspection
 
 logger = logging.getLogger(__name__)
+
+
+def _repairable_collision_error(execution: Any) -> dict[str, Any] | None:
+    if not isinstance(execution, dict) or execution.get("phase") != "resolution":
+        return None
+    details = execution.get("repairable_error")
+    if (
+        execution.get("status") == "failed"
+        and execution.get("error_type") == "CollisionRepresentationError"
+        and isinstance(details, dict)
+        and details.get("kind") == "collision_representation"
+        and details.get("code") in {"cavity_filled", "cavity_mapping_missing"}
+    ):
+        return details
+    return None
 
 
 def _driver_reach_block_fraction() -> float:
@@ -1052,7 +1068,7 @@ def _tool_schemas() -> list[dict[str, Any]]:
             "wrong world orientation (lying vs standing), or a floating/penetrating part). "
             "`views` are named presets (front/side/top/perspective, each optionally with an "
             "`_open` or `_closed` suffix — `_open` drives every moving joint to its limit at "
-            "once); `focus=[part_or_joint,...]` aims the camera at and zooms into the named "
+            "once); `focus=[part_or_joint_or_visual,...]` aims the camera at and zooms into the named "
             "parts/joints (use the real names from probe_model). The image comes back AS THIS "
             "TOOL'S RESULT — exactly like probe_model/compile output, with no extra delay — so "
             "look at it when you next act (don't say you've seen it in the same turn you call it). "
@@ -2166,6 +2182,9 @@ class SdkCodingHarness(_ToolLoopHarness):
                     conversation,
                     turns,
                 )
+            representation = [b for b in blocks if b.get("kind") == "collision_representation"]
+            if representation:
+                return self._collision_representation_feedback(representation, conversation, turns)
             preview_findings = self._timed_gate(
                 "candidate_preview",
                 lambda: self._candidate_preview_blocks(blocks),
@@ -2216,6 +2235,11 @@ class SdkCodingHarness(_ToolLoopHarness):
         if candidate_blocks and getattr(self, "_candidate_hard_failure", False):
             self._note_unresolved_definite(candidate_blocks)
             return self._result(False, "hard_failure", conversation, turns)
+        representation = [
+            b for b in candidate_blocks if b.get("kind") == "collision_representation"
+        ]
+        if representation:
+            return self._collision_representation_feedback(representation, conversation, turns)
         if candidate_blocks:
             candidate_fingerprint = self._motion_diagnostic_fingerprint(candidate_blocks)
             candidate_evidence_key = str(
@@ -2387,6 +2411,42 @@ class SdkCodingHarness(_ToolLoopHarness):
                 except OSError:
                     logger.warning("Could not persist operation timing for %s", name, exc_info=True)
 
+    def _collision_representation_feedback(
+        self, blocks: list[dict[str, Any]], conversation: list[dict], turns: int
+    ) -> HarnessResult | None:
+        state = {
+            "source_sha256": hashlib.sha256(self.model_path.read_bytes()).hexdigest(),
+            "errors": blocks,
+        }
+        key = hashlib.sha256(json.dumps(state, sort_keys=True, default=str).encode()).hexdigest()
+        attempts = dict(getattr(self, "_collision_repair_attempts", {}))
+        attempts[key] = attempts.get(key, 0) + 1
+        self._collision_repair_attempts = attempts
+        self._handoff_armed = False
+        self._note_fresh = False
+        path = self.model_path.parent / "reports" / "collision_representation_error.json"
+        path.parent.mkdir(parents=True, exist_ok=True)
+        path.write_text(
+            json.dumps({**state, "same_state_attempt": attempts[key]}, indent=2), encoding="utf-8"
+        )
+        if attempts[key] > 2:
+            self._note_unresolved_definite(blocks)
+            return self._result(False, "hard_failure", conversation, turns)
+        self._set_pending_motion_nudge(
+            "<collision_representation>"
+            + json.dumps(blocks, sort_keys=True)
+            + "\nThe visible source may already be clear. Use validated SDK geometry constructors "
+            "or split the real visible source into cavity-preserving components without changing "
+            "its intended shape; let the SDK derive their colliders. Follow the visual-only "
+            "authoring contract: do not handwrite Part.collisions, arbitrary collision metadata "
+            "or cheap proxies. Do not remove cavity protection, relax its tolerance, or mask it "
+            "with allow_overlap. Compile after repair. "
+            f"Same unchanged state repair opportunity {attempts[key]}/2; full diagnostic: {path}."
+            "</collision_representation>",
+            kind="collision_representation",
+        )
+        return None
+
     def _load_motion_evidence(self) -> dict[str, Any]:
         src = self.model_path.read_text(encoding="utf-8")
         evidence = sdk_runtime.build_motion_review_evidence(
@@ -2403,7 +2463,11 @@ class SdkCodingHarness(_ToolLoopHarness):
         status = (
             str(execution.get("status") or "failed") if isinstance(execution, dict) else "failed"
         )
-        if isinstance(execution, dict) and status in {"crashed", "stale_input", "failed"}:
+        if (
+            isinstance(execution, dict)
+            and status in {"crashed", "stale_input", "failed"}
+            and _repairable_collision_error(execution) is None
+        ):
             self._motion_environment_failed = True
         return evidence
 
@@ -2411,6 +2475,11 @@ class SdkCodingHarness(_ToolLoopHarness):
         execution = evidence.get("motion_execution_status")
         if isinstance(execution, dict) and execution.get("status") == "ok":
             return []
+        repairable = _repairable_collision_error(execution)
+        if repairable is not None:
+            return [
+                {**repairable, "resolution_request_key": execution.get("resolution_request_key")}
+            ]
         if not isinstance(execution, dict):
             self._motion_environment_failed = True
             return [
@@ -2791,8 +2860,31 @@ class SdkCodingHarness(_ToolLoopHarness):
                 ),
                 resolved_manifest_digest=motion_identity.get("resolved_manifest_digest"),
             )
-        except Exception as exc:  # noqa: BLE001 - required P4 infrastructure is blocking
+        except Exception as exc:
+            from sdk._core.v0.physics_export import CollisionRepresentationError
+
+            if isinstance(exc, CollisionRepresentationError) and exc.details.get("code") in {
+                "cavity_filled",
+                "cavity_mapping_missing",
+            }:
+                self._candidate_manifest_path = None
+                return [dict(exc.details)]
             logger.exception("release-candidate validation failed")
+            diagnostic_path = self.model_path.parent / "reports" / "candidate_error.json"
+            diagnostic = {
+                "stage": "release_candidate",
+                "error_type": type(exc).__name__,
+                "message": str(exc),
+                "traceback": traceback.format_exc(),
+                "details": getattr(exc, "details", None),
+            }
+            try:
+                diagnostic_path.parent.mkdir(parents=True, exist_ok=True)
+                diagnostic_path.write_text(
+                    json.dumps(diagnostic, indent=2, default=str), encoding="utf-8"
+                )
+            except OSError:
+                logger.warning("Could not persist candidate failure diagnostics", exc_info=True)
             self._candidate_environment_failed = True
             self._candidate_manifest_path = None
             blocks = [
@@ -2802,11 +2894,15 @@ class SdkCodingHarness(_ToolLoopHarness):
                     "detail": getattr(exc, "details", f"{type(exc).__name__}: {exc}"),
                 }
             ]
-            if getattr(exc, "details", None) is not None:
-                self._candidate_physics_report = {
-                    "status": "environment-failed",
-                    "blocking_findings": blocks,
-                }
+            self._candidate_physics_report = {
+                "status": "environment-failed",
+                "blocking_findings": blocks,
+                "diagnostic_path": str(diagnostic_path),
+            }
+            if (
+                isinstance(getattr(exc, "details", None), dict)
+                and exc.details.get("kind") == "candidate_identity"
+            ):
                 report_path = self.model_path.parent / "reports" / "candidate_identity_error.json"
                 report_path.parent.mkdir(parents=True, exist_ok=True)
                 report_path.write_text(
@@ -2919,6 +3015,7 @@ class SdkCodingHarness(_ToolLoopHarness):
                 "candidate_mjcf_penetration",
                 "free_root_stability",
                 "validation_environment",
+                "collision_representation",
                 "candidate_validation",
                 "detector_failure",
                 "motion_budget",
@@ -2954,6 +3051,7 @@ class SdkCodingHarness(_ToolLoopHarness):
             }
             for finding in raw_pens
         ]
+
         pen_pairs = {tuple(sorted(c.get("pair") or ["?", "?"])) for c in pens}
         all_rams = [c for c in blocks if c.get("kind") == "connection_ram"]
         rams = [c for c in all_rams if tuple(sorted(c.get("pair") or ["?", "?"])) not in pen_pairs]
@@ -3390,39 +3488,51 @@ class SdkCodingHarness(_ToolLoopHarness):
             f"{len(blocks)} blocking signal(s) and {len(candidate_warnings)} "
             "exact-candidate warning(s) on the current build:"
         )
+
+        kind_guidance = {
+            "geometry_island": "FLOATING GEOMETRY: disconnected elements inside one Part.",
+            "penetration": (
+                "PENETRATION: resolved collision bodies overlap against zero. Source-confirm "
+                "representation-sensitive interfaces such as bores before changing visible geometry; "
+                "new_since_rest=true also records a new under-motion contact."
+            ),
+            "motion_contact": "CONTACT: an undeclared pair gains a new contact under motion.",
+            "driver_reach": (
+                "JAM: the joint's moving subtree, including coupled followers, penetrates "
+                "another part before completing its declared travel."
+            ),
+            "connection_ram": "RAM: a rest connection drives deeply into its mate through travel.",
+            "declared_gate_witness": (
+                "DECLARED GATE WITNESS FAILED: no single declared-gate pose clears the target's "
+                "whole travel; co-varying per-sample clearance is not an operating witness."
+            ),
+            "mj_jam": "SIM-JAM: full-collision MuJoCo tracks only a fraction of contact-free travel.",
+            "candidate_mjcf_penetration": (
+                "CANDIDATE PENETRATION: the exported MJCF exceeds the shared seated-contact "
+                "tolerance at a required pose."
+            ),
+            "free_root_stability": (
+                "Free-root findings distinguish numerical velocity/acceleration failures, "
+                "grounded support (tilt, drift, drop, margin, settling), and other scene dynamics; "
+                "a free root alone does not imply a standing-support requirement."
+            ),
+        }
+        explanations = [text for kind, text in kind_guidance.items() if category_items.get(kind)]
+        if previews and not category_items["candidate_mjcf_penetration"]:
+            explanations.append(kind_guidance["candidate_mjcf_penetration"])
         method = (
-            "These are SYMPTOMS found together — run ONE diagnosis, not one fix per signal. Kinds: "
-            "FLOATING GEOMETRY = disconnected elements inside one Part. PENETRATION = resolved "
-            "collision bodies overlap against zero; source-confirm representation-sensitive "
-            "interfaces such as bores before changing visible geometry. CONTACT = an undeclared "
-            "pair gains a new contact under motion and is folded into PENETRATION as "
-            "new_since_rest=true when depth exists. JAM = a "
-            "joint cannot traverse its declared travel (its subtree, incl. coupled followers, "
-            "penetrates a part partway). RAM = a rest connection drives DEEP into its mate across "
-            "travel. DECLARED GATE WITNESS FAILED = no one fixed declared-gate pose clears the "
-            "target's whole travel; co-varying per-sample clearance is not an operating witness. "
-            "SIM-JAM = MuJoCo under FULL collision tracked only a fraction of the "
-            "contact-free travel. CANDIDATE PENETRATION = the exact exported MJCF exceeds the "
-            "shared seated-contact tolerance at a required pose. FREE-ROOT NUMERICAL INSTABILITY "
-            "= the named DOF/body exceeded a velocity or acceleration cap. FREE-ROOT GROUND "
-            "SUPPORT applies only to support_mode=grounded and covers tipping, drift, drop, "
-            "support margin, and settling. FREE-ROOT DYNAMICS covers other exact-scene failures "
-            "without claiming standing stability.\n"
-            "Method: 1) INVENTORY the signals (pair/elements/worst pose). 2) GROUP the ones "
-            "sharing a cause. 3) DIAGNOSE each group to its ROOT — the ONE part/dimension in the "
-            "way. Each pose[...] lists every joint that changes the pair's relative pose; an "
-            "explicit 0 is rest and all other model joints are irrelevant to that pair. Gated "
-            "joints were swept with their gate held OPEN, so a surviving signal requires "
-            "resolution; the reported pose is where it bites deepest. Probe/render and "
-            "source-confirm FIRST when the root or collision representation isn't obvious. "
-            "4) PLAN the edits + side effects: a mover RIDES WITH CLEARANCE (bored hinge "
-            "knuckle; SlideRailGeometry runner-in-channel; or reshape/relocate the obstruction); "
-            "clamp MotionLimits ONLY when the real travel is genuinely shorter than declared, "
-            "never to dodge a collision (pushback if travel and geometry truly conflict); "
-            "allow_overlap ONLY for a genuine irreducible connection (the reason is AUDITED). "
+            "\n".join(explanations)
+            + "\nGroup symptoms by root cause using the named pairs/elements/poses; plan related "
+            "fixes and their side effects together. Probe/render and source-confirm before editing "
+            "when the cause or collision representation is unclear. Each pose[...] lists all "
+            "relevant joints; explicit 0 is rest and all other model joints are irrelevant to that pair. "
+            "Gated findings use the gate-OPEN pose. "
+            "Build real cavities, bores and clearance; do not mask containment or seating with "
+            "allow_overlap. Only genuinely irreducible interpenetration can be declared. "
+            "Shorten MotionLimits only when the real intended travel is shorter, never to evade "
+            "a collision; report genuine spec conflicts. "
             f"{free_root_guidance}"
-            "5) APPLY the whole plan in one pass, re-check what you touched, then re-run "
-            "compile_model. (Full playbook: the motion-collisions section of your system prompt.)"
+            "Apply related repairs together, recheck affected interactions, then compile_model."
         )
         evidence_key = identity(motion_evidence_key or "unavailable")
         evidence_footer = (
@@ -3490,6 +3600,7 @@ class SdkCodingHarness(_ToolLoopHarness):
                 "candidate_mjcf_penetration",
                 "free_root_stability",
                 "validation_environment",
+                "collision_representation",
                 "contract_mismatch",
                 "contract_unsupported",
             }:
@@ -3497,7 +3608,7 @@ class SdkCodingHarness(_ToolLoopHarness):
                     pair = c.get("pair") or ["?", "?"]
                     parts.append(f"candidate-penetration:{pair[0]}↔{pair[1]}")
                 else:
-                    raw_detail = c.get("detail")
+                    raw_detail = c.get("detail") or c.get("message")
                     if (
                         isinstance(raw_detail, dict)
                         and raw_detail.get("kind") == "candidate_identity"

@@ -87,16 +87,20 @@ Edit `.artisan/config.toml`; the launcher reads it automatically. The main defau
 
 ```toml
 [artisan]
-model = "gpt-6-astra"
+design_model = "gpt-6-astra"
+coding_model = "gpt-6.1-sol"
+review_model = "gpt-6.1-sol"
 thinking = "high"
 max_cost_usd = 15.0
-compaction_model = "gpt-5.6-sol"
+compaction_model = "gpt-6.1-sol"
 image_tool_model = "gpt-image-2.5-sunburst"
 cpu_threads = 1
 render_device = "cpu"
 ```
 
-Override settings with `--model`, `--thinking` and `--max-cost-usd`.
+Override all roles with `--model` / `--thinking`, or one role with `--design-model`,
+`--coding-model`, `--review-model` and the matching `--*-thinking` flags.
+Set the per-case budget with `--max-cost-usd`.
 The budget covers the entire pipeline per case.
 
 Paths in TOML are relative to the configuration file. See
