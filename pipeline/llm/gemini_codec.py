@@ -96,11 +96,29 @@ def convert_message(message: dict) -> Any | None:
 
     elif message.get("role") == "tool":
         response_body = message.get("content")
+        extra_parts: list[Any] = []
         if isinstance(response_body, str):
             try:
                 response_body = json.loads(response_body)
             except json.JSONDecodeError:
                 response_body = {"_raw": response_body}
+        elif isinstance(response_body, list):
+            # r2s patch: multimodal tool results (text + images as content parts) are valid
+            # for OpenAI, but Gemini's FunctionResponse.response must be a dict. The text goes
+            # there and the images follow as sibling parts of the same turn.
+            text = "\n".join(
+                item.get("text", "")
+                for item in response_body
+                if isinstance(item, dict) and item.get("type") in {"input_text", "text"}
+            )
+            extra_parts = [
+                part
+                for part in convert_user_content_parts(response_body)
+                if getattr(part, "text", None) is None
+            ]
+            response_body = {"output": text}
+        if not isinstance(response_body, dict):
+            response_body = {"output": response_body}  # r2s patch: scalars must be wrapped too
         signature = message.get("thought_signature")
         if signature is None:
             signature = message.get("extra_content", {}).get("google", {}).get("thought_signature")
@@ -113,6 +131,7 @@ def convert_message(message: dict) -> Any | None:
                 thought_signature=decode_signature(signature),
             )
         )
+        parts.extend(extra_parts)
         role = "user"
 
     else:

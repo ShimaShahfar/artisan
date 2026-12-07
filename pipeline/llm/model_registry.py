@@ -244,7 +244,9 @@ def validate_runtime_configuration(
         "text": all(_has_credentials(values, selected) for selected in text_providers.values()),
         "image": bool(image_api_key_from_env(values)),
     }
-    if require_credentials and not all(credentials.values()):
+    # r2s patch: only the text provider is required; without an image key the design
+    # board is skipped (see pipeline/agents/design.py).
+    if require_credentials and not credentials["text"]:
         raise ProviderConfigurationError(
             "Provider credentials are required for each selected text provider and OpenAI image generation. "
             "Configure the provider API key; use OPENAI_API_KEY, OPENAI_API_KEYS or ARTISAN_IMAGE_API_KEY for images."

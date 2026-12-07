@@ -152,6 +152,21 @@ GEMINI_3_5_FLASH_PRICING: dict[str, float] = {
     "output": 9.0,
     "bill_reasoning_as_output": True,
 }
+# r2s patch: Gemini 4 (aistudio.google.com/docs/models, read 2026-11-26). Carbon at its
+# list price from 2026-12-01 (introductory price is half), so the budget cap never
+# under-counts. Output prices include thinking tokens.
+GEMINI_4_CARBON_PRICING: dict[str, float] = {
+    "input_uncached": 4.0,
+    "input_cached": 0.2,
+    "output": 20.0,
+    "bill_reasoning_as_output": True,
+}
+GEMINI_4_HYDROGEN_PRICING: dict[str, float] = {
+    "input_uncached": 1.5,
+    "input_cached": 0.075,
+    "output": 7.5,
+    "bill_reasoning_as_output": True,
+}
 
 
 @dataclass(slots=True)
@@ -474,7 +489,11 @@ def pricing_for_provider_model(provider: str, model_id: str) -> dict[str, float]
             "claude-haiku-4-5": ANTHROPIC_HAIKU_PRICING,
         }.get(model)
     if provider_norm.value == "gemini":
-        return {"gemini-3.5-flash": GEMINI_3_5_FLASH_PRICING}.get(model)
+        return {
+            "gemini-3.5-flash": GEMINI_3_5_FLASH_PRICING,
+            "gemini-4-carbon": GEMINI_4_CARBON_PRICING,
+            "gemini-4-hydrogen": GEMINI_4_HYDROGEN_PRICING,
+        }.get(model)
     if provider_norm is not ProviderName.OPENAI:
         return None
     return {

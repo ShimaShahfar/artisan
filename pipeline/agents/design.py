@@ -499,7 +499,11 @@ class DesignAgent:
         imgs = [p for p in (image_paths or []) if Path(p).exists()]
 
         status, mode = "skipped", "none"
-        if self._replaying():
+        if not self._replaying() and not _image_api_key():
+            # r2s patch: the design board needs OpenAI's image tool. Without an image key
+            # (Gemini-only runs) the stage is skipped; real photos are passed as references.
+            detail = {"summary": "skipped: no image API key (r2s patch)"}
+        elif self._replaying():
             if png.exists() and png.stat().st_size > 2000:
                 status, mode = "available", "replay (reused artifact)"
             detail = {"summary": f"replay: image request skipped ({mode})"}

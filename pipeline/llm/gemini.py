@@ -585,9 +585,9 @@ class GeminiLLM:
 
             parameters = func_def.get("parameters")
             if parameters and isinstance(parameters, dict):
-                parameters = {
-                    key: value for key, value in parameters.items() if key != "additionalProperties"
-                }
+                # r2s patch: Gemini rejects additionalProperties at any depth (nested in
+                # properties/items too), not only at the top level.
+                parameters = _strip_additional_properties(parameters)
 
             declarations.append(
                 FunctionDeclaration(
@@ -617,9 +617,21 @@ class GeminiLLM:
         return gemini_codec.history_content_from_response(response)
 
 
+def _strip_additional_properties(schema: Any) -> Any:
+    if isinstance(schema, dict):
+        return {
+            key: _strip_additional_properties(value)
+            for key, value in schema.items()
+            if key != "additionalProperties"
+        }
+    if isinstance(schema, list):
+        return [_strip_additional_properties(value) for value in schema]
+    return schema
+
+
 def _hard_pressure_threshold_for_model(model_id: str) -> int | None:
     normalized = (model_id or "").strip().lower()
-    if normalized.startswith("gemini-3") or normalized.startswith("gemini-2.5"):
+    if normalized.startswith(("gemini-4", "gemini-3", "gemini-2.5")):  # r2s patch: Gemini 4, 1M context
         return _GEMINI_DANGER_ZONE_TOKENS
     return None
 
@@ -630,7 +642,7 @@ def _context_window_tokens_for_model(model_id: str) -> int | None:
         return override
 
     normalized = (model_id or "").strip().lower()
-    if normalized.startswith("gemini-3") or normalized.startswith("gemini-2.5"):
+    if normalized.startswith(("gemini-4", "gemini-3", "gemini-2.5")):  # r2s patch: Gemini 4, 1M context
         return 1_000_000
     return None
 

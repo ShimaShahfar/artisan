@@ -215,7 +215,7 @@ def main(argv: list[str] | None = None) -> int:
         report = _preflight()
         if not report["ok"]:
             raise RuntimeError("Missing runtime dependencies: " + ", ".join(report["missing"]))
-        if not all(report["credentials"].values()):
+        if not report["credentials"]["text"]:  # r2s patch: image key optional
             raise ValueError(
                 "Configure API credentials for the selected text provider and OpenAI images, or pass --credentials"
             )
